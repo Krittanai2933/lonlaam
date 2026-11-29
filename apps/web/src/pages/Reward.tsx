@@ -1,6 +1,7 @@
 import type { ProjectSummary } from '@nampu/types'
 import { Button, cx, Icon, Plate, Progress } from '@nampu/ui'
 import { useQuery } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link } from 'react-router'
 import { PublicNav } from '../components/PublicChrome'
 import { api } from '../lib/api'
@@ -19,6 +20,9 @@ export default function RewardPage() {
   const { t, lang } = useI18n()
   const top = useQuery({ queryKey: ['top-projects'], queryFn: () => api.topProjects(3), staleTime: 60_000 })
   const items = (top.data?.projects ?? []).map((p) => localized(p, lang))
+  // Ranks whose card has been turned over; resets on reload.
+  const [revealed, setRevealed] = useState<ReadonlySet<number>>(new Set())
+  const reveal = (rank: number) => setRevealed((r) => new Set(r).add(rank))
 
   return (
     <div className={cx('min-h-dvh', desktop && 'mx-auto max-w-[1280px]')}>
@@ -42,7 +46,9 @@ export default function RewardPage() {
           <ol className={cx('m-0 grid list-none gap-7 p-0', desktop && 'grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)_minmax(0,1fr)] items-end gap-8')}>
             {items.map((p, i) => (
               <li key={p.id} className={cx(desktop && PODIUM[i])}>
-                <RankedProject p={p} rank={i + 1} desktop={desktop} />
+                <FlipCard rank={i + 1} desktop={desktop} revealed={revealed.has(i + 1)} onReveal={() => reveal(i + 1)}>
+                  <RankedProject p={p} rank={i + 1} desktop={desktop} />
+                </FlipCard>
               </li>
             ))}
           </ol>
@@ -64,6 +70,55 @@ export default function RewardPage() {
 /** Grid placement by rank index on desktop: #1 in the middle column, raised above #2 and #3. */
 const PODIUM = ['order-2 pb-14', 'order-1', 'order-3']
 
+/**
+ * A card that starts face down (rank only) and turns over on click to show the project.
+ * Both faces share one grid cell, so the card keeps the size of the revealed face throughout.
+ */
+function FlipCard({ rank, desktop, revealed, onReveal, children }: { rank: number; desktop: boolean; revealed: boolean; onReveal: () => void; children: React.ReactNode }) {
+  const { t } = useI18n()
+  const first = rank === 1
+  return (
+    <div className="grid perspective-[1600px]">
+      <div className={cx('grid transition-transform duration-700 ease-out transform-3d motion-reduce:transition-none', revealed && 'rotate-y-180')}>
+        <button
+          type="button"
+          inert={revealed}
+          onClick={onReveal}
+          aria-label={t.topRevealAria.replace('{n}', String(rank))}
+          className={cx(
+            'flex cursor-pointer flex-col rounded-md border bg-transparent p-5 text-left text-fg backface-hidden [grid-area:1/1]',
+            'transition-[box-shadow,border-color] hover:border-accent-400 hover:shadow-md focus-visible:border-accent',
+            first ? 'border-accent-400 shadow-md' : 'border-divider',
+            first && desktop && 'p-6',
+          )}
+        >
+          <span className="flex items-end gap-2">
+            <RankNumber rank={rank} desktop={desktop} />
+            {first && <Icon name="trophy" size={desktop ? 32 : 26} className="mb-1.5 text-accent-700" />}
+          </span>
+          <span className="mt-2 flex flex-1 flex-col items-center justify-center gap-3 rounded-sm border border-dashed border-divider py-10">
+            <span className={cx('font-heading leading-none text-accent-700', first && desktop ? 'text-[120px]' : 'text-[88px]')}>?</span>
+            <span className="text-sm text-neutral-700">{t.topReveal}</span>
+          </span>
+        </button>
+        <div inert={!revealed} className="rotate-y-180 backface-hidden [grid-area:1/1]">
+          {children}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function RankNumber({ rank, desktop }: { rank: number; desktop: boolean }) {
+  const first = rank === 1
+  return (
+    <span
+      className={cx('tnum font-heading leading-[0.9]', first ? 'text-accent-700' : 'text-transparent', first && desktop ? 'text-[84px]' : 'text-[56px]')}
+      style={first ? undefined : { WebkitTextStroke: '1px var(--color-accent)' }}
+    >{`0${rank}`}</span>
+  )
+}
+
 function RankedProject({ p, rank, desktop }: { p: ProjectSummary; rank: number; desktop: boolean }) {
   const { t } = useI18n()
   const first = rank === 1
@@ -78,10 +133,7 @@ function RankedProject({ p, rank, desktop }: { p: ProjectSummary; rank: number; 
     >
       <div className="mb-2 flex items-end justify-between">
         <span className="flex items-end gap-2">
-          <span
-            className={cx('tnum font-heading leading-[0.9]', first ? 'text-accent-700' : 'text-transparent', first && desktop ? 'text-[84px]' : 'text-[56px]')}
-            style={first ? undefined : { WebkitTextStroke: '1px var(--color-accent)' }}
-          >{`0${rank}`}</span>
+          <RankNumber rank={rank} desktop={desktop} />
           {first && <Icon name="trophy" size={desktop ? 32 : 26} className="mb-1.5 text-accent-700" />}
         </span>
         {ended(p) && <span className="text-xs tracking-[0.08em] text-neutral-600 uppercase">{t.topClosed}</span>}
