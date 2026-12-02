@@ -69,7 +69,8 @@ Signature checks use `@noble/curves` (~0.7 ms warm, ~2 ms cold per verify). Behi
 4. The alarm checks due invoices: every 3s for the first 2 min → 10s → 30s → 60s, until expiry + 30s.
    LUD-21 invoices (≤ 25 per run) ask the `verify` URL. All due zap invoices share one relay query: one
    socket and one `REQ` per relay (`ZAP_RELAYS` plus the relays each wallet provider really publishes to,
-   e.g. nostr.wine for Wallet of Satoshi), closed at `EOSE`. A kind-9735 receipt counts only when it is
+   e.g. nos.lol, relay.primal.net and relay.snort.social for Wallet of Satoshi), closed at `EOSE`. nostr.wine and
+   relay.damus.io refuse sockets from Workers (Cloudflare 403), so they are skipped. A kind-9735 receipt counts only when it is
    signed by the wallet's `nostrPubkey`, names the invoice's BOLT11, describes our zap request, and any
    `preimage` hashes to the payment hash. Rejected receipts, relays that fail, and zap invoices that expire
    without a receipt are logged (`zap:` prefix). When paid and `sha256(preimage) == payment_hash`, one D1

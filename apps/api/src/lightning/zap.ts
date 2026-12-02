@@ -20,19 +20,25 @@ export const ZAP_RECEIPT_KIND = 9735
 const WALLET_OF_SATOSHI = 'be1d89794bf92de5dd64c1e60f6a2c70c140abac9932418fee30c5c637fe9479'
 
 /**
- * Relays each wallet provider (by its `nostrPubkey`) actually publishes receipts to. Wallet of
- * Satoshi ignores the zap request's `relays` tag and only publishes to nostr.wine.
+ * Relays each wallet provider (by its `nostrPubkey`) publishes receipts to and a Worker can reach.
+ * Wallet of Satoshi's receipts for a real payment (2026-12-02) were on all of these.
  */
 const PROVIDER_RELAYS: Readonly<Record<string, readonly string[]>> = {
-  [WALLET_OF_SATOSHI]: ['wss://nostr.wine'],
+  [WALLET_OF_SATOSHI]: ['wss://nos.lol', 'wss://relay.primal.net', 'wss://relay.snort.social'],
 }
+
+/**
+ * Relays that answer a Worker's WebSocket with Cloudflare's 403 block page (seen from the edge,
+ * with or without a User-Agent). Invoices issued before this list still name them.
+ */
+const UNREACHABLE_FROM_WORKERS: ReadonlySet<string> = new Set(['wss://nostr.wine', 'wss://relay.damus.io'])
 
 /** Receipt `created_at` is the wallet's clock, not ours. */
 const CLOCK_SKEW_SECS = 300
 
 /** Where to look for a wallet's receipts: its provider's relays, then the ones we asked for. */
 export function receiptRelays(walletPubkey: string, requested: readonly string[]): string[] {
-  return [...new Set([...(PROVIDER_RELAYS[walletPubkey] ?? []), ...requested])]
+  return [...new Set([...(PROVIDER_RELAYS[walletPubkey] ?? []), ...requested])].filter((r) => !UNREACHABLE_FROM_WORKERS.has(r))
 }
 
 export interface ZapSigner {
@@ -201,7 +207,7 @@ export type OpenRelay = (url: string, timeoutMs: number) => Promise<RelaySocket>
 const RELAY_USER_AGENT = 'Lonlaam/1.0 (+https://lonlaam.com)'
 
 export const openWorkerRelay: OpenRelay = async (url, timeoutMs) => {
-  // Workers send no User-Agent by default, and some relays (nostr.wine) answer 403 without one.
+  // Workers send no User-Agent by default; some relays refuse sockets without one.
   const res = await fetch(url.replace(/^ws/, 'http'), {
     headers: { upgrade: 'websocket', 'user-agent': RELAY_USER_AGENT },
     signal: AbortSignal.timeout(timeoutMs),
