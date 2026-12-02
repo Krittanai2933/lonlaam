@@ -3,7 +3,7 @@ import { type AppEnv, mediaBase, publicOrigin } from '../context'
 import { coverUrl } from '../serialize'
 import { findPublicProject } from './public'
 
-/** Non-API routes: R2 media and the SEO shell for /p/:slug. */
+/** Non-API routes: R2 media and the SEO shells for /p/:slug and /transparency. */
 export const webRoutes = new Hono<AppEnv>()
 
   // Media keys are random and never reused, so responses are immutable. With MEDIA_ORIGIN
@@ -29,8 +29,7 @@ export const webRoutes = new Hono<AppEnv>()
     return new Response(obj.body, { headers })
   })
 
-  // Serve the SPA's index.html with per-project <title>/meta/OG tags injected by
-  // HTMLRewriter (streaming, no DOM parse, so negligible CPU).
+  // Serve the SPA's index.html with per-project <title>/meta/OG tags.
   .get('/p/:slug', async (c) => {
     const origin = publicOrigin(c.env, c.req.url)
     const [shell, found] = await Promise.all([
@@ -43,7 +42,7 @@ export const webRoutes = new Hono<AppEnv>()
     const site = c.env.SITE_NAME
     const url = `${origin}/p/${encodeURIComponent(c.req.param('slug').toLowerCase())}`
     let title: string
-    let tags: [attr: 'name' | 'property', key: string, value: string][]
+    let tags: MetaTag[]
     if (found) {
       const { project, creator } = found
       const image = coverUrl(mediaBase(c.env, c.req.url), project.coverKey)
@@ -66,24 +65,56 @@ export const webRoutes = new Hono<AppEnv>()
       tags = [['name', 'robots', 'noindex']]
     }
 
-    const head =
-      tags.map(([attr, key, value]) => `<meta ${attr}="${key}" content="${esc(value)}">`).join('') +
-      (found ? `<link rel="canonical" href="${esc(url)}">` : '')
-
-    const res = new HTMLRewriter()
-      .on('head > title', { element: (el) => void el.remove() })
-      .on('head > meta[name="description"]', { element: (el) => void el.remove() })
-      .on('head', {
-        element: (el) => void el.append(`<title>${esc(title)}</title>${head}`, { html: true }),
-      })
-      .transform(shell)
-
-    const headers = new Headers(res.headers)
-    headers.set('content-type', 'text/html; charset=utf-8')
-    headers.set('cache-control', 'public, max-age=60')
-    headers.delete('etag')
-    return new Response(res.body, { status: found ? 200 : 404, headers })
+    return spaShell(shell, title, tags, found ? url : null, found ? 200 : 404)
   })
+
+  .get('/transparency', async (c) => {
+    const shell = await c.env.ASSETS.fetch(new URL('/', c.req.url))
+    if (!shell.ok) return shell
+    const site = c.env.SITE_NAME
+    const url = `${publicOrigin(c.env, c.req.url)}/transparency`
+    const title = 'เปิดบัญชีล้นหลาม'
+    const description = 'ล้นหลามได้รับเงินเท่าไหร่ ใช้ไปกับอะไร และเหลือเท่าไหร่ ดูได้ทุกรายการ พร้อมใบเสร็จ'
+    return spaShell(
+      shell,
+      `${title} · ${site}`,
+      [
+        ['name', 'description', description],
+        ['property', 'og:type', 'website'],
+        ['property', 'og:site_name', site],
+        ['property', 'og:title', title],
+        ['property', 'og:description', description],
+        ['property', 'og:url', url],
+        ['name', 'twitter:card', 'summary'],
+        ['name', 'twitter:title', title],
+        ['name', 'twitter:description', description],
+      ],
+      url,
+    )
+  })
+
+type MetaTag = [attr: 'name' | 'property', key: string, value: string]
+
+/** The SPA's index.html with <title>, meta tags and canonical link replaced by HTMLRewriter (streaming, negligible CPU). */
+function spaShell(shell: Response, title: string, tags: MetaTag[], canonical: string | null, status = 200): Response {
+  const head =
+    tags.map(([attr, key, value]) => `<meta ${attr}="${key}" content="${esc(value)}">`).join('') +
+    (canonical ? `<link rel="canonical" href="${esc(canonical)}">` : '')
+
+  const res = new HTMLRewriter()
+    .on('head > title', { element: (el) => void el.remove() })
+    .on('head > meta[name="description"]', { element: (el) => void el.remove() })
+    .on('head', {
+      element: (el) => void el.append(`<title>${esc(title)}</title>${head}`, { html: true }),
+    })
+    .transform(shell)
+
+  const headers = new Headers(res.headers)
+  headers.set('content-type', 'text/html; charset=utf-8')
+  headers.set('cache-control', 'public, max-age=60')
+  headers.delete('etag')
+  return new Response(res.body, { status, headers })
+}
 
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`)

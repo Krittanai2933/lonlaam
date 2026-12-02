@@ -1,7 +1,17 @@
+import type { LedgerCurrency } from '@nampu/types'
 import type { Lang } from './i18n'
 
 /** 3,420,000 — Latin digits with commas in both languages (design uses en-US). */
 export const fmt = (n: number) => Math.round(n).toLocaleString('en-US')
+
+/** Ledger amounts from minor units: "21,000 sats", "฿350", "฿1,234.50", "-฿20". */
+export function money(amount: number, currency: LedgerCurrency): string {
+  const sign = amount < 0 ? '-' : ''
+  const abs = Math.abs(amount)
+  if (currency === 'SAT') return `${sign}${fmt(abs)} sats`
+  const digits = abs % 100 ? 2 : 0
+  return `${sign}฿${(abs / 100).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`
+}
 
 /** 3.42M / 412k — card summaries (nampu-kit `short`). */
 export function short(n: number): string {

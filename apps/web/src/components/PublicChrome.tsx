@@ -111,6 +111,10 @@ export function SupportLonlaam({ desktop }: { desktop: boolean }) {
           {t.supportTitle}
         </h2>
         <p className="m-0 max-w-[560px] text-neutral-700">{t.supportBody}</p>
+        <Link to="/transparency" className="inline-flex items-center gap-1 text-sm">
+          {t.trSeeSpending}
+          <Icon name="chevR" size={14} />
+        </Link>
         <div className="tnum font-heading text-[19px] font-semibold break-all">{SUPPORT_ADDRESS}</div>
         {desktop && actions}
       </div>

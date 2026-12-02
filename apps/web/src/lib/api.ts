@@ -1,6 +1,8 @@
 import type {
   ApiErrorBody,
   CreateInvoiceRequest,
+  CreateLedgerEntryRequest,
+  CreateLedgerEntryResponse,
   CreateInvoiceResponse,
   CreateProjectRequest,
   CreateProjectResponse,
@@ -14,6 +16,8 @@ import type {
   GetProjectResponse,
   GetPublicProjectResponse,
   GetSprinkleResponse,
+  GetTransparencyResponse,
+  GetBtcThbRateResponse,
   LeaderboardResponse,
   ListMyProjectsResponse,
   ListOwnerSupportersResponse,
@@ -37,10 +41,13 @@ import type {
   TranslateProjectResponse,
   UpdateCreatorRequest,
   UpdateCreatorResponse,
+  UpdateLedgerEntryRequest,
+  UpdateLedgerEntryResponse,
   UpdateProjectRequest,
   UpdateProjectResponse,
   UploadCoverResponse,
   UploadImageResponse,
+  UploadReceiptResponse,
 } from '@nampu/types'
 
 const TOKEN_KEY = 'nampu.session'
@@ -137,6 +144,16 @@ export const api = {
   sprinkleConfig: () => request<SprinkleConfigResponse>('GET', '/api/sprinkles/config'),
   createSprinkle: (body: CreateSprinkleRequest) => request<CreateSprinkleResponse>('POST', '/api/sprinkles', { body }),
   sprinkle: (id: string) => request<GetSprinkleResponse>('GET', `/api/sprinkles/${id}`),
+
+  // Revalidated like publicProject: an anonymous reader must not keep pre-edit numbers from the browser cache.
+  transparency: () => request<GetTransparencyResponse>('GET', '/api/transparency', { cache: 'no-cache' }),
+
+  // platform ledger (platform owner)
+  createLedgerEntry: (body: CreateLedgerEntryRequest) => request<CreateLedgerEntryResponse>('POST', '/api/transparency/entries', { body }),
+  updateLedgerEntry: (id: string, body: UpdateLedgerEntryRequest) => request<UpdateLedgerEntryResponse>('PATCH', `/api/transparency/entries/${id}`, { body }),
+  deleteLedgerEntry: (id: string) => request<void>('DELETE', `/api/transparency/entries/${id}`),
+  btcThbRate: (date: string) => request<GetBtcThbRateResponse>('GET', `/api/transparency/rates/${date}`),
+  uploadReceipt: (file: File) => request<UploadReceiptResponse>('POST', '/api/transparency/receipts', { raw: file, headers: { 'content-type': file.type } }),
 
   // monthly (any logged-in account)
   monthlyConfig: () => request<MonthlyConfigResponse>('GET', '/api/monthly/config'),

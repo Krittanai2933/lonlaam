@@ -2,6 +2,7 @@ import { test as base, expect, type Page } from '@playwright/test'
 import { schnorr } from '@noble/curves/secp256k1.js'
 import { createHash } from 'node:crypto'
 import type { LoginResponse, Project } from '@nampu/types'
+import { DEV_OWNER_ID, DEV_OWNER_SK } from '../apps/api/scripts/dev-owner.mjs'
 
 export const APP = 'http://localhost:5173'
 export const WALLET = 'http://localhost:8790'
@@ -55,8 +56,8 @@ export async function seedCreator(name = 'E2E Creator', lightningAddress = LN_OK
   return { token, handle, displayName: name }
 }
 
-export async function seedProject(token: string, over: Partial<{ title: string; summary: string; body: string; category: string; goalSats: number; days: number; publish: boolean }> = {}) {
-  const slug = `e2e-${uid()}`
+export async function seedProject(token: string, over: Partial<{ slug: string; title: string; summary: string; body: string; category: string; goalSats: number; days: number; publish: boolean }> = {}) {
+  const slug = over.slug ?? `e2e-${uid()}`
   const p = await call<Project>('POST', '/api/projects', {
     token,
     body: {
@@ -72,6 +73,13 @@ export async function seedProject(token: string, over: Partial<{ title: string; 
   })
   if (over.publish !== false) await call('PATCH', `/api/projects/${p.id}`, { token, body: { status: 'active' } })
   return { ...p, slug }
+}
+
+/** The platform owner the e2e stack seeds (apps/api/scripts/dev-owner.mjs). */
+export async function ownerLogin() {
+  const res = await nostrLogin(DEV_OWNER_SK)
+  if (res.creator.id !== DEV_OWNER_ID) throw new Error(`dev owner not seeded in this API's D1 (got ${res.creator.id}); run apps/api/scripts/dev-owner.mjs with the server's --persist-to`)
+  return res.token
 }
 
 // ─── Mock wallet controls ─────────────────────────────────────────────────────
