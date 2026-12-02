@@ -6,7 +6,7 @@ import { useI18n } from '../lib/i18n'
 import { useTheme } from '../lib/theme'
 
 /** Desktop nav for public pages (1c / 2c). */
-export function PublicNav({ current, search, loginVariant = 'primary' }: { current?: 'explore'; search?: ReactNode; loginVariant?: 'primary' | 'secondary' }) {
+export function PublicNav({ current, search, loginVariant = 'primary' }: { current?: 'explore' | 'top'; search?: ReactNode; loginVariant?: 'primary' | 'secondary' }) {
   const { t, lang, toggleLang } = useI18n()
   const { theme, toggleTheme } = useTheme()
   const { token } = useAuth()
@@ -17,6 +17,9 @@ export function PublicNav({ current, search, loginVariant = 'primary' }: { curre
       </Link>
       <Link to="/" aria-current={current === 'explore' ? 'page' : undefined}>
         {t.explore}
+      </Link>
+      <Link to="/reward" aria-current={current === 'top' ? 'page' : undefined}>
+        {t.topNav}
       </Link>
       <a href="/#how">{t.how}</a>
       <Link to="/projects/new">{t.start}</Link>

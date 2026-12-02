@@ -20,6 +20,7 @@ import type {
   ListOwnerSupportersQuery,
   ListProjectsQuery,
   ListProjectsResponse,
+  TopProjectsResponse,
   ListSupportersResponse,
   LnurlAuthPollResponse,
   LnurlAuthStartResponse,
@@ -124,6 +125,7 @@ export const api = {
 
   // public
   projects: (q: ListProjectsQuery) => request<ListProjectsResponse>('GET', `/api/projects${qs({ ...q })}`),
+  topProjects: (limit = 3) => request<TopProjectsResponse>('GET', `/api/projects/top${qs({ limit })}`),
   // Revalidated, not read from the browser cache: a refetch after a reward claim must not bring back
   // counts from before it (the max-age is for the CDN).
   publicProject: (slug: string) => request<GetPublicProjectResponse>('GET', `/api/p/${encodeURIComponent(slug)}`, { cache: 'no-cache' }),

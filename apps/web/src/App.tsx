@@ -12,6 +12,7 @@ import WelcomePage from './pages/Welcome'
 const EditorPage = lazy(() => import('./pages/editor/Editor'))
 const ProjectPage = lazy(() => import('./pages/Project'))
 const MonthlyPage = lazy(() => import('./pages/Monthly'))
+const RewardPage = lazy(() => import('./pages/Reward'))
 
 const queryClient = new QueryClient({
   defaultOptions: { queries: { retry: (n, e) => n < 2 && !(e as { status?: number }).status, refetchOnWindowFocus: false } },
@@ -22,6 +23,7 @@ const guard = (el: React.ReactNode, allowIncomplete = false) => <RequireCreator 
 const router = createBrowserRouter([
   { path: '/', element: <DiscoverPage /> },
   { path: '/p/:slug', element: <Suspense fallback={<FullPageSpinner />}><ProjectPage /></Suspense> },
+  { path: '/reward', element: <Suspense fallback={<FullPageSpinner />}><RewardPage /></Suspense> },
   { path: '/login', element: <LoginPage /> },
   { path: '/welcome', element: guard(<WelcomePage />, true) },
   // Supporters don't need a creator profile.
