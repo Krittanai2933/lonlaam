@@ -121,7 +121,7 @@ function Totals({ data }: { data: GetTransparencyResponse }) {
         {cells.map(([label, sats], i) => (
           <div key={label} className="flex min-w-0 flex-col gap-0.5">
             <dt className="text-[13px] text-neutral-700">{label}</dt>
-            <dd className={cx('m-0 text-[18px] leading-[1.2] font-semibold break-words lg:text-[26px]', i === 2 && 'text-accent-700')}>{money(sats, 'SAT')}</dd>
+            <dd className={cx('m-0 text-[18px] leading-[1.2] font-semibold break-words lg:text-[26px]', i === 2 && (balance < 0 ? 'text-danger' : 'text-accent-700'))}>{money(sats, 'SAT')}</dd>
           </div>
         ))}
       </dl>
