@@ -1,6 +1,7 @@
 import type { Milestone, Reward, RewardText } from '@nampu/types'
 import { sql } from 'drizzle-orm'
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import type { Confirm } from '../lightning/lnurl'
 
 // All timestamps are Unix epoch milliseconds. All amounts are msat unless named *_sats.
 
@@ -120,8 +121,8 @@ export const invoices = sqliteTable(
     comment: text('comment'),
     bolt11: text('bolt11').notNull(),
     paymentHash: text('payment_hash').notNull().unique(),
-    /** LUD-21 verify URL returned by the creator's LNURL-pay callback. Never exposed. */
-    verifyUrl: text('verify_url').notNull(),
+    /** How the creator's wallet confirms payment, from its LNURL-pay callback. Never exposed. */
+    confirm: text('confirm', { mode: 'json' }).$type<Confirm>().notNull(),
     status: text('status', { enum: ['pending', 'paid', 'expired'] }).notNull().default('pending'),
     preimage: text('preimage'),
     createdAt: integer('created_at').notNull().default(now),

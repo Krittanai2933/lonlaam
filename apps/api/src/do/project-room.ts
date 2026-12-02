@@ -4,25 +4,26 @@ import { WS_PING, WS_PONG } from '@nampu/types'
 import { and, eq, exists, sql } from 'drizzle-orm'
 import { getDb } from '../context'
 import { invoices, projects } from '../db/schema'
-import { verifyPayment } from '../lightning/lnurl'
+import { type Confirm, checkPayment } from '../lightning/lnurl'
 import { rewardClaims, toPublicRewards } from '../lib/rewards'
 import { hexToBytes, msatToSats, sha256Hex } from '../lib/util'
 import { toSupporter } from '../serialize'
+import { migratePending } from './pending'
 
 /**
  * One instance per project (idFromName(projectId)).
  *
  * - Fans out real-time events to viewers via the WebSocket Hibernation API, so idle
  *   connections cost nothing while the object is evicted from memory.
- * - Tracks that project's pending invoices in its own SQLite storage and polls each
- *   LUD-21 verify URL from an alarm until it settles or expires. When nothing is
+ * - Tracks that project's pending invoices in its own SQLite storage and asks the
+ *   creator's wallet about each from an alarm until it settles or expires. When nothing is
  *   pending, no alarm is set and the object can hibernate.
  */
 
 export interface TrackInvoiceInput {
   id: string
   projectId: string
-  verifyUrl: string
+  confirm: Confirm
   paymentHash: string
   amountMsat: number
   createdAt: number
@@ -50,7 +51,8 @@ function pollInterval(ageMs: number): number {
 interface PendingRow extends Record<string, SqlStorageValue> {
   id: string
   project_id: string
-  verify_url: string
+  /** JSON-encoded Confirm. */
+  confirm: string
   payment_hash: string
   amount_msat: number
   created_at: number
@@ -65,20 +67,7 @@ export class ProjectRoom extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
     this.sql = ctx.storage.sql
-    this.sql.exec(`
-      CREATE TABLE IF NOT EXISTS pending (
-        id            TEXT PRIMARY KEY,
-        project_id    TEXT NOT NULL,
-        verify_url    TEXT NOT NULL,
-        payment_hash  TEXT NOT NULL,
-        amount_msat   INTEGER NOT NULL,
-        created_at    INTEGER NOT NULL,
-        expires_at    INTEGER NOT NULL,
-        next_check_at INTEGER NOT NULL,
-        failures      INTEGER NOT NULL DEFAULT 0
-      );
-      CREATE INDEX IF NOT EXISTS pending_next ON pending(next_check_at);
-    `)
+    ctx.storage.transactionSync(() => migratePending((query) => this.sql.exec(query)))
     // Answered by the runtime without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(WS_PING, WS_PONG))
   }
@@ -90,9 +79,9 @@ export class ProjectRoom extends DurableObject<Env> {
     if (count >= MAX_PENDING) return { ok: false, reason: 'too_many_pending' }
     const nextCheckAt = Date.now() + pollInterval(0)
     this.sql.exec(
-      `INSERT OR IGNORE INTO pending (id, project_id, verify_url, payment_hash, amount_msat, created_at, expires_at, next_check_at)
+      `INSERT OR IGNORE INTO pending (id, project_id, confirm, payment_hash, amount_msat, created_at, expires_at, next_check_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      inv.id, inv.projectId, inv.verifyUrl, inv.paymentHash, inv.amountMsat, inv.createdAt, inv.expiresAt, nextCheckAt,
+      inv.id, inv.projectId, JSON.stringify(inv.confirm), inv.paymentHash, inv.amountMsat, inv.createdAt, inv.expiresAt, nextCheckAt,
     )
     await this.scheduleAt(nextCheckAt)
     return { ok: true }
@@ -182,7 +171,7 @@ export class ProjectRoom extends DurableObject<Env> {
     let settled = false
     let preimage: string | null = null
     try {
-      const res = await verifyPayment(row.verify_url)
+      const res = await checkPayment(JSON.parse(row.confirm) as Confirm)
       if (res.settled) {
         if (res.preimage && !(await preimageMatches(res.preimage, row.payment_hash))) {
           console.warn('verify: preimage does not match payment hash', { invoice: row.id })
@@ -199,7 +188,7 @@ export class ProjectRoom extends DurableObject<Env> {
     if (settled) return this.settle(row, preimage, now)
     if (now >= row.expires_at + EXPIRY_GRACE_MS) return this.expire(row)
 
-    // Back off harder while the wallet's verify endpoint keeps failing.
+    // Back off harder while the creator's wallet keeps failing.
     const backoff = Math.min(2 ** row.failures, 8)
     const next = Math.min(now + pollInterval(now - row.created_at) * backoff, row.expires_at + EXPIRY_GRACE_MS)
     this.sql.exec('UPDATE pending SET next_check_at = ? WHERE id = ?', Math.max(next, now + 1000), row.id)

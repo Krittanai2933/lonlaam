@@ -3,7 +3,7 @@ import { and, asc, eq } from 'drizzle-orm'
 import { getDb, type Db, lnurlOptions } from '../context'
 import { creators, invoices, projects, type SprinklePayoutRow, type SprinkleRow, sprinklePayouts, sprinkles } from '../db/schema'
 import { Bolt11Error, decodeBolt11 } from '../lightning/bolt11'
-import { fetchPayRequest, requestPlainInvoice, verifyPayment } from '../lightning/lnurl'
+import { checkPayment, fetchPayRequest, requestPlainInvoice } from '../lightning/lnurl'
 import { NwcError, NwcWallet } from '../lightning/nwc'
 import { ApiError } from '../lib/errors'
 import { createProjectInvoice } from '../lib/project-invoice'
@@ -173,7 +173,7 @@ export class SprinkleRoom extends DurableObject<Env> {
         if (valid) return this.pay(wallet, p, inv.bolt11, inv.paymentHash, set)
         return void (await set({ status: 'pending', invoiceId: null }))
       }
-      const v = await verifyPayment(inv.verifyUrl).catch(() => null)
+      const v = await checkPayment(inv.confirm).catch(() => null)
       if (v?.settled) return this.markPaid(set)
       if (!v) return // neither wallet can tell yet: ask again next run
       if (valid) return this.pay(wallet, p, inv.bolt11, inv.paymentHash, set, true)

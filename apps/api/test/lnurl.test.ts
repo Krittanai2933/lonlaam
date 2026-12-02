@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError } from '../src/lib/errors'
-import { fetchPayRequest, lightningAddressUrl, requestInvoice, verifyPayment } from '../src/lightning/lnurl'
+import { fetchPayRequest, lightningAddressUrl, checkPayment, requestInvoice } from '../src/lightning/lnurl'
 
 const secure = { allowInsecure: false }
 const jsonResponse = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
@@ -58,7 +58,10 @@ describe('LNURL-pay', () => {
   it('passes amount, trims the comment and requires a verify URL', async () => {
     const spy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ pr: 'lnbc1...', verify: 'https://example.com/v/1' }))
     const pay = { callback: payReq.callback, minSendable: 1000, maxSendable: 1_000_000, commentAllowed: 5 }
-    await expect(requestInvoice(pay, 21_000, 'hello world', secure)).resolves.toEqual({ pr: 'lnbc1...', verify: 'https://example.com/v/1' })
+    await expect(requestInvoice(pay, 21_000, 'hello world', secure)).resolves.toEqual({
+      pr: 'lnbc1...',
+      confirm: { method: 'lud21', verifyUrl: 'https://example.com/v/1' },
+    })
     const called = new URL(String(spy.mock.calls[0]![0]))
     expect(called.searchParams.get('x')).toBe('1')
     expect(called.searchParams.get('amount')).toBe('21000')
@@ -79,18 +82,19 @@ describe('LNURL-pay', () => {
   })
 })
 
-describe('verifyPayment (LUD-21)', () => {
+describe('checkPayment (LUD-21)', () => {
+  const lud21 = { method: 'lud21', verifyUrl: 'https://example.com/v/1' } as const
   it('reads settled + preimage', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ status: 'OK', settled: true, preimage: 'AB'.repeat(32), pr: 'x' }))
-    await expect(verifyPayment('https://example.com/v/1')).resolves.toEqual({ settled: true, preimage: 'ab'.repeat(32) })
+    await expect(checkPayment(lud21)).resolves.toEqual({ settled: true, preimage: 'ab'.repeat(32) })
   })
   it('drops a preimage that is not 32-byte hex (coinOS internal payments send a UUID)', async () => {
     const preimage = '7fd2dde2-f8dc-4022-a42c-0c6d68a6e67a'
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ status: 'OK', settled: true, preimage, pr: 'x' }))
-    await expect(verifyPayment('https://example.com/v/1')).resolves.toEqual({ settled: true, preimage: null })
+    await expect(checkPayment(lud21)).resolves.toEqual({ settled: true, preimage: null })
   })
   it('treats unsettled as not paid', async () => {
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ status: 'OK', settled: false, preimage: null, pr: 'x' }))
-    await expect(verifyPayment('https://example.com/v/1')).resolves.toEqual({ settled: false, preimage: null })
+    await expect(checkPayment(lud21)).resolves.toEqual({ settled: false, preimage: null })
   })
 })
