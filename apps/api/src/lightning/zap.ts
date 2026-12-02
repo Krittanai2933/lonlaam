@@ -198,8 +198,14 @@ export type RelaySocket = Pick<WebSocket, 'send' | 'close' | 'addEventListener'>
 export type OpenRelay = (url: string, timeoutMs: number) => Promise<RelaySocket>
 
 /** Workers open outbound WebSockets with an Upgrade fetch (http(s) scheme). One subrequest. */
+const RELAY_USER_AGENT = 'Lonlaam/1.0 (+https://lonlaam.com)'
+
 export const openWorkerRelay: OpenRelay = async (url, timeoutMs) => {
-  const res = await fetch(url.replace(/^ws/, 'http'), { headers: { upgrade: 'websocket' }, signal: AbortSignal.timeout(timeoutMs) })
+  // Workers send no User-Agent by default, and some relays (nostr.wine) answer 403 without one.
+  const res = await fetch(url.replace(/^ws/, 'http'), {
+    headers: { upgrade: 'websocket', 'user-agent': RELAY_USER_AGENT },
+    signal: AbortSignal.timeout(timeoutMs),
+  })
   const ws = res.webSocket
   if (!ws) throw new Error(`relay refused WebSocket (HTTP ${res.status})`)
   ws.accept()
