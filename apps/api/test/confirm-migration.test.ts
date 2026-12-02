@@ -84,15 +84,35 @@ describe('ProjectRoom pending table', () => {
       expires_at: 2,
       next_check_at: 3,
       failures: 2,
+      bolt11: '',
     })
   })
 
-  it('creates the table fresh with confirm', () => {
+  it('adds bolt11 to an object created with confirm but before zap invoices', () => {
+    const db = new DatabaseSync(':memory:')
+    db.exec(`
+      CREATE TABLE pending (
+        id TEXT PRIMARY KEY, project_id TEXT NOT NULL, confirm TEXT NOT NULL, payment_hash TEXT NOT NULL,
+        amount_msat INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+        next_check_at INTEGER NOT NULL, failures INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT INTO pending VALUES ('i1', 'p1', '{"method":"lud21","verifyUrl":"https://wallet.example/v/1"}', 'h1', 1000, 1, 2, 3, 0);
+    `)
+    migratePending(exec(db))
+    migratePending(exec(db))
+    expect(db.prepare('SELECT id, confirm, bolt11 FROM pending').get()).toEqual({
+      id: 'i1',
+      confirm: '{"method":"lud21","verifyUrl":"https://wallet.example/v/1"}',
+      bolt11: '',
+    })
+  })
+
+  it('creates the table fresh with confirm and bolt11', () => {
     const db = new DatabaseSync(':memory:')
     migratePending(exec(db))
     migratePending(exec(db))
     expect(columns(db, 'pending')).toEqual([
-      'id', 'project_id', 'confirm', 'payment_hash', 'amount_msat', 'created_at', 'expires_at', 'next_check_at', 'failures',
+      'id', 'project_id', 'confirm', 'payment_hash', 'amount_msat', 'created_at', 'expires_at', 'next_check_at', 'failures', 'bolt11',
     ])
   })
 })

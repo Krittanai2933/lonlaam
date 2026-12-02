@@ -17,7 +17,7 @@ import { hexToBytes, msatToSats, newId, sha256Hex } from '../lib/util'
  * 2. distributing: pick random eligible projects, get an invoice from each creator's
  *    Lightning Address (createProjectInvoice, same as a direct payment) and pay them
  *    concurrently with NWC pay_invoice. The project's own Durable Object then sees each
- *    settle via LUD-21 and counts it like any other supporter payment.
+ *    settle (LUD-21 or zap receipt) and counts it like any other supporter payment.
  * 3. done, with a platform share (monthly tipPercent): forward it to PLATFORM_ADDRESS the
  *    same way (fetch an invoice, pay it, look it up when the answer is lost).
  *
@@ -28,7 +28,10 @@ import { hexToBytes, msatToSats, newId, sha256Hex } from '../lib/util'
  * confirms the expired invoice unpaid.
  */
 
-/** Payouts handled per alarm run: ~4 subrequests each (LNURL ×2, project DO, verify) + the relay socket(s). */
+/**
+ * Payouts handled per alarm run: ~4 subrequests each (LNURL ×2, project DO, verify), ~6 for a zap
+ * wallet (LNURL ×3, a socket per receipt relay), plus the NWC relay socket(s).
+ */
 const PAYOUTS_PER_RUN = 5
 /** Definite failures (no invoice, no route…) per project before it is replaced by another one. */
 const MAX_ATTEMPTS = 3
@@ -173,7 +176,7 @@ export class SprinkleRoom extends DurableObject<Env> {
         if (valid) return this.pay(wallet, p, inv.bolt11, inv.paymentHash, set)
         return void (await set({ status: 'pending', invoiceId: null }))
       }
-      const v = await checkPayment(inv.confirm).catch(() => null)
+      const v = await checkPayment(inv.confirm, { bolt11: inv.bolt11, createdAt: inv.createdAt }, lnurlOptions(this.env)).catch(() => null)
       if (v?.settled) return this.markPaid(set)
       if (!v) return // neither wallet can tell yet: ask again next run
       if (valid) return this.pay(wallet, p, inv.bolt11, inv.paymentHash, set, true)

@@ -253,7 +253,7 @@ createServer((req, res) => {
   if (req.method === 'GET' && a === 'last') return send(res, 200, last)
   if (req.method === 'GET' && a === 'invoices') {
     // LNURL invoices for one address name: GET /invoices/<name>
-    const list = [...invoices.entries()].filter(([, v]) => v.name === b).map(([paymentHash, v]) => ({ paymentHash, amountMsat: v.amountMsat, comment: v.comment, settled: v.settled }))
+    const list = [...invoices.entries()].filter(([, v]) => v.name === b).map(([paymentHash, v]) => ({ paymentHash, pr: v.pr, amountMsat: v.amountMsat, comment: v.comment, settled: v.settled, zapRequest: v.zapRequest }))
     return send(res, 200, list)
   }
   if (a === 'nwc' && req.method === 'GET' && b === 'last') return send(res, 200, lastNwc)

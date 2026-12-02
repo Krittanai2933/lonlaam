@@ -1,4 +1,4 @@
-import { APP, call, expect, installNip07, nostrKey, seedCreator, seedProject, signEvent, test, uid, wallet } from '../fixtures'
+import { APP, call, expect, installNip07, LN_ZAP, nostrKey, seedCreator, seedProject, signEvent, test, uid, wallet } from '../fixtures'
 
 // 1c (Discover hero + trending), 2c (project with sticky panel), 3c (two-column modal).
 
@@ -53,6 +53,21 @@ test('contribute modal: pay → thank-you, totals update on the page', async ({ 
 
   await page.getByRole('button', { name: 'สนับสนุน', exact: true }).first().click()
   await expect(page.getByText('เลือกจำนวนแล้วกดสร้าง invoice เพื่อแสดง QR')).toBeVisible()
+  await page.getByRole('button', { name: /^1,000/ }).click()
+  await page.getByRole('button', { name: 'สร้าง invoice' }).click()
+  await expect(page.getByRole('img', { name: 'Lightning invoice QR' })).toBeVisible()
+  await wallet.payLast()
+  await expect(page.getByText('ขอบคุณ!')).toBeVisible({ timeout: 15_000 })
+  await page.getByRole('button', { name: 'กลับไปที่โปรเจกต์' }).click()
+  await expect(page.getByText('จากเป้า 10,000 sats · 10%')).toBeVisible()
+})
+
+test('contribute modal: a creator whose wallet only does zaps is paid, confirmed by the zap receipt', async ({ page }) => {
+  const c = await seedCreator('Zap Creator', LN_ZAP)
+  const p = await seedProject(c.token, { goalSats: 10_000 })
+  await page.goto(`/p/${p.slug}`)
+
+  await page.getByRole('button', { name: 'สนับสนุน', exact: true }).first().click()
   await page.getByRole('button', { name: /^1,000/ }).click()
   await page.getByRole('button', { name: 'สร้าง invoice' }).click()
   await expect(page.getByRole('img', { name: 'Lightning invoice QR' })).toBeVisible()

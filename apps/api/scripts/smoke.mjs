@@ -5,10 +5,12 @@ import assert from 'node:assert/strict'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
+import { finalizeEvent } from 'nostr-tools/pure'
 
 const API = 'http://localhost:8787'
 const WALLET_PORT = 8790
 const WALLET = `http://localhost:${WALLET_PORT}`
+const RELAY_PORT = 8792
 const procs = []
 // Each child leads its own process group, and the whole group is killed: SIGTERM to
 // `npx wrangler dev` alone leaves wrangler/workerd running on :8787 (breaks a following e2e run).
@@ -67,8 +69,10 @@ const step = (name) => console.log(`✓ ${name}`)
 
 execSync('node ../../scripts/ensure-web-dist.mjs', { stdio: 'inherit' })
 execSync('rm -rf .wrangler/state && npx wrangler d1 migrations apply nampu --local --env dev', { stdio: 'ignore' })
-start('node', ['scripts/mock-wallet.mjs'], { MOCK_WALLET_PORT: String(WALLET_PORT) })
+start('node', ['scripts/mock-relay.mjs'], { MOCK_RELAY_PORT: String(RELAY_PORT) })
+start('node', ['scripts/mock-wallet.mjs'], { MOCK_WALLET_PORT: String(WALLET_PORT), MOCK_RELAY_URL: `ws://localhost:${RELAY_PORT}` })
 start('npx', ['wrangler', 'dev', '--env', 'dev', '--port', '8787'])
+await waitFor(`http://localhost:${RELAY_PORT}/events`)
 await waitFor(`${WALLET}/last`)
 await waitFor(`${API}/api/health`)
 step('servers up')
@@ -647,6 +651,77 @@ step('closed project rejects invoices')
   assert.equal((await call('DELETE', '/api/monthly', { token: fan3 })).status, 204)
   assert.deepEqual((await call('GET', '/api/monthly', { token: fan3 })).json, { plan: null, cycles: [] })
   step('monthly: no wallet → paid by hand; cron starts a due month; cancel removes the plan')
+}
+
+// ─── Zap receipts: a creator wallet without LUD-21, like Wallet of Satoshi ────
+{
+  const { res } = await nostrLogin(schnorr.utils.randomSecretKey())
+  const zt = res.json.token
+  const me = await call('PATCH', '/api/me', { token: zt, body: { handle: 'zara', displayName: 'Zara', lightningAddress: `zap@localhost:${WALLET_PORT}` } })
+  assert.equal(me.status, 200, JSON.stringify(me.json))
+  const created = await call('POST', '/api/projects', { token: zt, body: { slug: 'zap-well', title: 'Zap well', summary: 'Paid to a wallet without LUD-21', goalSats: 100_000 } })
+  assert.equal(created.status, 201, JSON.stringify(created.json))
+  assert.equal((await call('PATCH', `/api/projects/${created.json.id}`, { token: zt, body: { status: 'active' } })).status, 200)
+  step('zap: address without LUD-21 accepted, its probe invoice commits to our zap request')
+
+  const issue = async (body) => {
+    const inv = await call('POST', '/api/p/zap-well/invoices', { body })
+    assert.equal(inv.status, 201, JSON.stringify(inv.json))
+    const issued = (await (await fetch(`${WALLET}/invoices/zap`)).json()).find((i) => i.pr === inv.json.bolt11)
+    assert.ok(issued?.zapRequest, 'the invoice handed out is the one issued for our zap request')
+    return { id: inv.json.id, ...issued }
+  }
+  const statusOf = async (id) => (await call('GET', `/api/invoices/${id}`)).json.status
+  const waitPaid = async (id) => {
+    const t0 = Date.now()
+    while ((await statusOf(id)) !== 'paid') {
+      assert.ok(Date.now() - t0 < 15_000, `invoice ${id} counted within 15s`)
+      await sleep(200)
+    }
+    return Date.now() - t0
+  }
+  const totals = async () => {
+    const { json } = await call('GET', '/api/p/zap-well')
+    return { raisedSats: json.raisedSats, supporterCount: json.supporterCount }
+  }
+  const publish = (event) =>
+    new Promise((resolve, reject) => {
+      const ws = new WebSocket(`ws://localhost:${RELAY_PORT}`)
+      ws.onopen = () => ws.send(JSON.stringify(['EVENT', event]))
+      ws.onmessage = (m) => {
+        ws.close()
+        resolve(JSON.parse(m.data))
+      }
+      ws.onerror = reject
+    })
+  const receiptFor = (inv, sk, createdAt = Math.floor(Date.now() / 1000)) =>
+    finalizeEvent(
+      { kind: 9735, created_at: createdAt, content: '', tags: [['p', JSON.parse(inv.zapRequest).pubkey], ['bolt11', inv.pr], ['description', inv.zapRequest]] },
+      sk,
+    )
+
+  const first = await issue({ amountSats: 21, supporterName: 'Zed', comment: 'zap zap' })
+  assert.equal(JSON.parse(first.zapRequest).content, 'zap zap', 'the comment travels as the zap request content')
+  await fetch(`${WALLET}/pay/${first.paymentHash}`, { method: 'POST' })
+  const ms = await waitPaid(first.id)
+  assert.deepEqual(await totals(), { raisedSats: 21, supporterCount: 1 })
+  step(`zap: wallet receipt on the relay → counted in ${ms}ms`)
+
+  const second = await issue({ amountSats: 34 })
+  await publish(receiptFor(second, schnorr.utils.randomSecretKey()))
+  await sleep(10_000)
+  assert.equal(await statusOf(second.id), 'pending', 'a receipt signed by another key does not count')
+  assert.deepEqual(await totals(), { raisedSats: 21, supporterCount: 1 })
+  step('zap: forged receipt ignored across several alarm runs')
+
+  const zapWalletSk = createHash('sha256').update('nampu-mock-zap-wallet').digest()
+  await Promise.all([publish(receiptFor(second, zapWalletSk, Math.floor(Date.now() / 1000) - 1)), fetch(`${WALLET}/pay/${second.paymentHash}`, { method: 'POST' })])
+  await waitPaid(second.id)
+  await sleep(4000)
+  assert.deepEqual(await totals(), { raisedSats: 55, supporterCount: 2 }, 'two valid receipts, one payment')
+  const receipts = (await (await fetch(`http://localhost:${RELAY_PORT}/events`)).json()).filter((e) => e.tags.some((t) => t[0] === 'bolt11' && t[1] === second.pr))
+  assert.equal(receipts.length, 3, 'forged + two genuine receipts were on the relay')
+  step('zap: duplicate receipts counted once')
 }
 
 // Rate limiting: RL_WRITE keeps its production limit (30/min per creator) in --env dev.

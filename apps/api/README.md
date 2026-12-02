@@ -11,7 +11,7 @@ npx wrangler d1 create nampu            # paste database_id into wrangler.jsonc
 npx wrangler r2 bucket create nampu-media
 pnpm --filter @nampu/api db:migrate:local
 pnpm --filter @nampu/api dev            # wrangler dev --env dev (allows http:// LNURL)
-pnpm --filter @nampu/api smoke          # e2e: mock wallet + wrangler dev
+pnpm --filter @nampu/api smoke          # e2e: mock wallet + mock relay + wrangler dev
 pnpm --filter @nampu/api db:migrate:remote && pnpm --filter @nampu/api run deploy
 ```
 
@@ -58,19 +58,30 @@ Signature checks use `@noble/curves` (~0.7 ms warm, ~2 ms cold per verify). Behi
 ## Payment flow (non-custodial)
 
 1. `POST /api/p/:slug/invoices` → Worker fetches the creator's LUD-16 `payRequest` (subrequest 1),
-   then calls its callback with amount/comment (subrequest 2). The callback must return a LUD-21 `verify` URL.
+   then calls its callback with amount/comment (subrequest 2). If the callback returns a LUD-21 `verify`
+   URL, that is how the payment is confirmed. Otherwise, if the address advertises `allowsNostr` and a
+   `nostrPubkey` and `ZAP_SIGNER_KEY` is set, the callback is called again with a kind-9734 zap request
+   signed by the platform, carrying the supporter's comment (subrequest 3). Anything else is refused.
 2. The BOLT11 is decoded (amount, expiry, payment hash — no signature check) and must match the request.
+   A zap invoice's description hash must equal sha256 of our zap request, or no receipt could be tied to it.
 3. `ProjectRoom.trackInvoice()` (DO RPC) stores the invoice in the DO's SQLite and sets an alarm. Then the
    invoice row is inserted into D1 and returned to the payer.
-4. The alarm polls due invoices (≤ 25 per run): every 3s for the first 2 min → 10s → 30s → 60s, until
-   expiry + 30s. When `settled` is true and `sha256(preimage) == payment_hash`, one D1 batch marks the
-   invoice paid and increments the project totals. The update is conditional on `status='pending'`, so it
+4. The alarm checks due invoices: every 3s for the first 2 min → 10s → 30s → 60s, until expiry + 30s.
+   LUD-21 invoices (≤ 25 per run) ask the `verify` URL. All due zap invoices share one relay query: one
+   socket and one `REQ` per relay (`ZAP_RELAYS` plus the relays each wallet provider really publishes to,
+   e.g. nostr.wine for Wallet of Satoshi), closed at `EOSE`. A kind-9735 receipt counts only when it is
+   signed by the wallet's `nostrPubkey`, names the invoice's BOLT11, describes our zap request, and any
+   `preimage` hashes to the payment hash. Rejected receipts, relays that fail, and zap invoices that expire
+   without a receipt are logged (`zap:` prefix). When paid and `sha256(preimage) == payment_hash`, one D1
+   batch marks the invoice paid and increments the project totals. The update is conditional on `status='pending'`, so it
    stays idempotent when retried. The event is then broadcast over WebSocket.
 5. With nothing pending, the alarm is deleted and the DO hibernates. WebSocket `ping` → `pong` is handled
    by the runtime without waking it.
 
-Money never passes through the platform. Wallets that don't implement LUD-21 are rejected when the
-creator sets their address (`PATCH /api/me` probes by requesting a throwaway invoice).
+Money never passes through the platform. Wallets that can't confirm payments (neither LUD-21 nor zaps) are
+rejected when the creator sets their address (`PATCH /api/me` probes by requesting a throwaway invoice).
+Locally `scripts/mock-wallet.mjs` serves `zap@localhost:8790` (zaps, no `verify`), which publishes receipts
+to `scripts/mock-relay.mjs` on :8792.
 
 ## Rewards
 
@@ -118,7 +129,7 @@ Locally both point at fixed dev values; mail lands in the mock wallet (`GET :879
 | Limit | How it is kept |
 |---|---|
 | 10 ms CPU / request | No crypto beyond SHA-256 (WebCrypto); streaming HTMLRewriter; R2 uploads streamed; LNURL responses capped at 64 KiB |
-| 50 subrequests | Invoice creation = 2, address probe = 2, alarm ≤ 25 verify calls |
+| 50 subrequests | Invoice creation = 2 (3 for a zap wallet), address probe = 2 (3), alarm ≤ 25 verify calls + 1 per receipt relay (2 in production) |
 | DO requests (100k/day) | Poll interval backs off with invoice age; ≤ 50 pending invoices per project; no alarm when idle |
 | Bundle size | ~98 KiB gzip (hono, drizzle-orm, valibot, noble secp256k1); no `nodejs_compat` |
 | Abuse | Workers Rate Limiting bindings per IP / per creator (see root README), 429 + `Retry-After` |

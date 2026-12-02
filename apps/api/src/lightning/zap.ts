@@ -307,3 +307,23 @@ async function queryRelay(
   }
   return outcome
 }
+
+export interface ZapCheck<T> extends ReceiptMatches<T> {
+  relays: RelayOutcome[]
+  /** At least one relay answered, so finding nothing means no receipt yet rather than no data. */
+  reachable: boolean
+}
+
+/** Queries the relays once for every pending zap and matches what comes back. Logs relay failures and rejected receipts. */
+export async function checkZaps<T extends PendingZap>(
+  pending: readonly T[],
+  platformPubkey: string,
+  opts?: { timeoutMs?: number; open?: OpenRelay },
+): Promise<ZapCheck<T>> {
+  const { events, relays } = await queryReceipts(pending, platformPubkey, opts)
+  const matches = await matchReceipts(events, pending)
+  const failed = relays.filter((r) => r.status !== 'eose')
+  if (failed.length) console.warn('zap: relays without a clean answer', { relays: failed })
+  for (const r of matches.rejected) console.warn('zap: receipt rejected', { bolt11: r.zap.bolt11.slice(0, 24), event: r.eventId, reason: r.reason })
+  return { ...matches, relays, reachable: relays.some((r) => r.status !== 'error') }
+}

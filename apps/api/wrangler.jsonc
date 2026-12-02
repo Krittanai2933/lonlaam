@@ -90,7 +90,14 @@
     "EMAIL_FROM": "ล้นหลาม <noreply@lonlaam.com>",
     // Lightning Address that receives the share supporters leave for Lonlaam on monthly sprinkles
     // (forwarded from the platform wallet after the projects are paid). Empty = keep it there.
-    "PLATFORM_ADDRESS": "krittanai@peanjaroen.com"
+    "PLATFORM_ADDRESS": "krittanai@peanjaroen.com",
+    // Relays named in zap requests and searched for zap receipts (comma-separated), for creators
+    // whose wallet has no LUD-21 verify (Wallet of Satoshi). Wallet of Satoshi only publishes to
+    // nostr.wine whatever we ask (src/lightning/zap.ts keeps that per provider).
+    "ZAP_RELAYS": "wss://nostr.wine,wss://relay.damus.io"
+    // Secret ZAP_SIGNER_KEY (64 hex chars, `openssl rand -hex 32`) signs those zap requests and
+    // turns zap confirmation on. Unset = only LUD-21 addresses are accepted. Rotating it strands
+    // zap invoices still pending at that moment.
     // Secret NWC_ENC_KEY (64 hex chars, e.g. `openssl rand -hex 32`) encrypts supporters' NWC
     // connection strings and turns on automatic monthly payment. Never change it once set:
     // stored connections would stop opening and those supporters fall back to paying by hand.
@@ -116,7 +123,10 @@
         "RESEND_API_URL": "http://localhost:8790/email",
         // Sprinkle wallet = the mock NWC relay in scripts/mock-wallet.mjs (fixed test keys).
         // Production sets it as a secret: wrangler secret put NWC_URL
-        "NWC_URL": "nostr+walletconnect://ebdda12636f35f00fe588fbcf77fa6f763ea4a88eaa1fcd6d51fc31d4fd334d5?relay=ws://localhost:8791&secret=a5dc994f93583db22acc96d86081ae48061d293f0aafd12d3692c5ab5aa5b3ad"
+        "NWC_URL": "nostr+walletconnect://ebdda12636f35f00fe588fbcf77fa6f763ea4a88eaa1fcd6d51fc31d4fd334d5?relay=ws://localhost:8791&secret=a5dc994f93583db22acc96d86081ae48061d293f0aafd12d3692c5ab5aa5b3ad",
+        // Zap receipts go to scripts/mock-relay.mjs; fixed dev-only signer key.
+        "ZAP_RELAYS": "ws://localhost:8792",
+        "ZAP_SIGNER_KEY": "32af6382bb1fdd2c2bfd8b1bc740d04d46ee3a7313de5f624610bd441e1d96e7"
       },
       // No production routes locally: wrangler dev would rewrite request.url to lonlaam.com,
       // breaking the Nostr relay / LNURL host checks against localhost.

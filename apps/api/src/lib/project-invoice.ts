@@ -3,7 +3,7 @@ import { isUniqueViolation } from '../db/errors'
 import { type InvoiceRow, invoices } from '../db/schema'
 import { MAX_PENDING } from '../do/project-room'
 import { Bolt11Error, decodeBolt11 } from '../lightning/bolt11'
-import { fetchPayRequest, requestInvoice } from '../lightning/lnurl'
+import { checkInvoiceCommitment, fetchPayRequest, requestInvoice } from '../lightning/lnurl'
 import { ApiError } from './errors'
 import { newId } from './util'
 
@@ -11,7 +11,7 @@ export const roomFor = (env: Env, projectId: string) => env.PROJECT_ROOM.get(env
 
 /**
  * Non-custodial project invoice: issued by the creator's own wallet via LNURL-pay
- * (2 subrequests), stored as pending, and tracked by the project's Durable Object, which
+ * (2 subrequests, 3 for a zap wallet), stored as pending, and tracked by the project's Durable Object, which
  * checks it with the creator's wallet. Used by direct support and by sprinkle payouts.
  */
 export async function createProjectInvoice(
@@ -47,6 +47,7 @@ export async function createProjectInvoice(
     throw new ApiError(502, 'lnurl_error', `LNURL: wallet returned an invalid invoice (${e instanceof Bolt11Error ? e.message : 'decode failed'})`)
   }
   if (decoded.amountMsat !== amountMsat) throw new ApiError(502, 'lnurl_error', 'LNURL: invoice amount does not match request')
+  await checkInvoiceCommitment(cb, decoded)
   const now = Date.now()
   const expiresAt = (decoded.timestamp + decoded.expiry) * 1000
   if (expiresAt <= now + 30_000) throw new ApiError(502, 'lnurl_error', 'LNURL: invoice is already expired')
@@ -58,6 +59,7 @@ export async function createProjectInvoice(
     id,
     projectId,
     confirm: cb.confirm,
+    bolt11: cb.pr,
     paymentHash: decoded.paymentHash,
     amountMsat,
     createdAt: now,
