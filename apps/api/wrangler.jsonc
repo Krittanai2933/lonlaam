@@ -92,9 +92,9 @@
     // (forwarded from the platform wallet after the projects are paid). Empty = keep it there.
     "PLATFORM_ADDRESS": "krittanai@peanjaroen.com",
     // Relays named in zap requests and searched for zap receipts (comma-separated), for creators
-    // whose wallet has no LUD-21 verify (Wallet of Satoshi). Wallet of Satoshi only publishes to
-    // nostr.wine whatever we ask (src/lightning/zap.ts keeps that per provider).
-    "ZAP_RELAYS": "wss://nostr.wine,wss://relay.damus.io"
+    // whose wallet has no LUD-21 verify (Wallet of Satoshi). Each must accept WebSockets from
+    // Workers: nostr.wine and relay.damus.io answer them 403 (src/lightning/zap.ts skips those).
+    "ZAP_RELAYS": "wss://nos.lol,wss://relay.primal.net"
     // Secret ZAP_SIGNER_KEY (64 hex chars, `openssl rand -hex 32`) signs those zap requests and
     // turns zap confirmation on. Unset = only LUD-21 addresses are accepted. Rotating it strands
     // zap invoices still pending at that moment.

@@ -168,8 +168,8 @@ describe('matchReceipts', () => {
 
 describe('receiptRelays', () => {
   it('always listens where Wallet of Satoshi really publishes, plus the requested relays', () => {
-    expect(receiptRelays(WOS, ['wss://relay.damus.io', 'wss://nostr.wine'])).toEqual(['wss://nostr.wine', 'wss://relay.damus.io'])
-    expect(receiptRelays(walletPk, ['wss://relay.damus.io'])).toEqual(['wss://relay.damus.io'])
+    expect(receiptRelays(WOS, ['wss://relay.damus.io', 'wss://nostr.wine', 'wss://nos.lol'])).toEqual(['wss://nos.lol', 'wss://relay.primal.net', 'wss://relay.snort.social'])
+    expect(receiptRelays(walletPk, ['wss://relay.damus.io', 'wss://nostr.mom'])).toEqual(['wss://nostr.mom'])
   })
 })
 
