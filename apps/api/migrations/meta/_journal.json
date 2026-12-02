@@ -78,6 +78,13 @@
       "when": 1795597145607,
       "tag": "0010_rewards_translation",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1796199265354,
+      "tag": "0011_invoice_confirm",
+      "breakpoints": true
     }
   ]
 }

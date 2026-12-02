@@ -17,9 +17,12 @@ export interface PayRequest {
   commentAllowed: number
 }
 
+/** How the platform learns that the creator's wallet received an invoice's payment. */
+export type Confirm = { method: 'lud21'; verifyUrl: string }
+
 export interface CallbackInvoice {
   pr: string
-  verify: string
+  confirm: Confirm
 }
 
 export interface VerifyResult {
@@ -125,11 +128,11 @@ export async function requestInvoice(
       'This wallet does not support LUD-21 payment verification; use a Lightning Address provider that returns a `verify` URL.',
     )
   }
-  return { pr: r.pr, verify: checkUrl(r.verify, 'verify', opts) }
+  return { pr: r.pr, confirm: { method: 'lud21', verifyUrl: checkUrl(r.verify, 'verify', opts) } }
 }
 
 /** LUD-21. Throws on network/format errors so the caller can back off and retry. */
-export async function verifyPayment(verifyUrl: string): Promise<VerifyResult> {
+async function verifyPayment(verifyUrl: string): Promise<VerifyResult> {
   const r = await get(verifyUrl)
   if (r.status !== 'OK') throw new Error('verify: unexpected status')
   const settled = r.settled === true
@@ -138,6 +141,15 @@ export async function verifyPayment(verifyUrl: string): Promise<VerifyResult> {
   // or the payment would never count.
   const preimage = typeof r.preimage === 'string' && /^[0-9a-f]{64}$/i.test(r.preimage) ? r.preimage.toLowerCase() : null
   return { settled, preimage }
+}
+
+const checkers: { [M in Confirm['method']]: (c: Extract<Confirm, { method: M }>) => Promise<VerifyResult> } = {
+  lud21: (c) => verifyPayment(c.verifyUrl),
+}
+
+/** Asks the creator's wallet whether the invoice behind `confirm` is paid. Throws on network/format errors. */
+export function checkPayment(confirm: Confirm): Promise<VerifyResult> {
+  return checkers[confirm.method](confirm)
 }
 
 /**

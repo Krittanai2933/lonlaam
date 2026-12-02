@@ -12,7 +12,7 @@ export const roomFor = (env: Env, projectId: string) => env.PROJECT_ROOM.get(env
 /**
  * Non-custodial project invoice: issued by the creator's own wallet via LNURL-pay
  * (2 subrequests), stored as pending, and tracked by the project's Durable Object, which
- * polls its LUD-21 verify URL. Used by direct support and by sprinkle payouts.
+ * checks it with the creator's wallet. Used by direct support and by sprinkle payouts.
  */
 export async function createProjectInvoice(
   env: Env,
@@ -57,7 +57,7 @@ export async function createProjectInvoice(
   const tracked = await roomFor(env, projectId).trackInvoice({
     id,
     projectId,
-    verifyUrl: cb.verify,
+    confirm: cb.confirm,
     paymentHash: decoded.paymentHash,
     amountMsat,
     createdAt: now,
@@ -82,7 +82,7 @@ export async function createProjectInvoice(
         contact: input.reward?.contact ?? null,
         bolt11: cb.pr,
         paymentHash: decoded.paymentHash,
-        verifyUrl: cb.verify,
+        confirm: cb.confirm,
         createdAt: now,
         expiresAt,
       })
