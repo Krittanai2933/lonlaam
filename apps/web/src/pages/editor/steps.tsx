@@ -597,7 +597,7 @@ export function PayoutStep({ creator, goTo, doneFlags }: StepProps & { doneFlags
         label="Lightning address"
         error={lnState.kind === 'error' ? lnState.msg : null}
         success={lnState.kind === 'ok' ? t.lnOk : null}
-        hint={lnState.kind === 'checking' ? t.lnChecking : undefined}
+        hint={lnState.kind === 'checking' ? t.lnChecking : t.lnHint}
       >
         {(id) => (
           <Input

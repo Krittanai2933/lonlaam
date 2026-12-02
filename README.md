@@ -122,7 +122,7 @@ pnpm --filter @nampu/e2e e2e:ui            # interactive
 ```
 
 Covered: Nostr (NIP-07) and LNURL-auth login, onboarding, the 5-step editor with autosave and publish,
-Lightning Address LUD-21 check, dashboard live updates / search / filter / CSV / logout, goal lock,
+Lightning Address wallet check (LUD-21 or zaps), the wallet hint, dashboard live updates / search / filter / CSV / logout, goal lock,
 Discover filters, search and trending, and every contribute state (create, copy, pay, anonymous,
 cancel-confirm, amount error, expiry, node unreachable + retry), rewards (editor, the creator's English
 reward text, reward card → picker with minimum and contact, reward tag in the live feed, sold out, dashboard
