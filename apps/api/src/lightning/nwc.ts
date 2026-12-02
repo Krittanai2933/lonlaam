@@ -12,6 +12,7 @@ import * as nip04 from 'nostr-tools/nip04'
 import * as nip44 from 'nostr-tools/nip44'
 import { finalizeEvent, verifyEvent, type Event } from 'nostr-tools/pure'
 import { hexToBytes } from '../lib/util'
+import { type RelaySocket, openWorkerRelay } from './zap'
 
 const INFO_KIND = 13194
 const REQUEST_KIND = 23194
@@ -90,7 +91,7 @@ export class NwcClient {
   private constructor(
     private readonly conn: NwcConnection,
     private readonly relay: string,
-    private readonly ws: WebSocket,
+    private readonly ws: RelaySocket,
   ) {
     ws.addEventListener('message', (m) => this.onMessage(m.data))
     ws.addEventListener('close', (e) => {
@@ -109,17 +110,12 @@ export class NwcClient {
   }
 
   static async connect(conn: NwcConnection, { relay = conn.relays[0]!, timeoutMs = 8000 } = {}): Promise<NwcClient> {
-    // Workers open outbound WebSockets with an Upgrade fetch (http(s) scheme).
-    const url = relay.replace(/^ws/, 'http')
-    let res: Response
+    let ws: RelaySocket
     try {
-      res = await fetch(url, { headers: { upgrade: 'websocket' }, signal: AbortSignal.timeout(timeoutMs) })
+      ws = await openWorkerRelay(relay, timeoutMs)
     } catch (e) {
       throw new NwcError('RELAY', `cannot reach relay: ${e instanceof Error ? e.message : String(e)}`)
     }
-    const ws = res.webSocket
-    if (!ws) throw new NwcError('RELAY', `relay refused WebSocket (HTTP ${res.status})`)
-    ws.accept()
     const client = new NwcClient(conn, relay, ws)
     await client.detectEncryption(timeoutMs)
     return client

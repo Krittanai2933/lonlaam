@@ -1,7 +1,12 @@
 // Local stand-in for a creator's Lightning Address provider (LUD-06/12/16/21).
 //   alice@localhost:<port>   → normal wallet with LUD-21 verify
 //   legacy@localhost:<port>  → no `verify` URL (should be rejected by the API)
-// Test controls: POST /pay/<paymentHash> settles an invoice; GET /last returns the latest one;
+//   zap@localhost:<port>     → like Wallet of Satoshi: no `verify`, but NIP-57 zaps. With a
+//                              `nostr` zap request the invoice commits to it, and paying it
+//                              publishes a signed kind-9735 receipt to MOCK_RELAY_URL
+//                              (scripts/mock-relay.mjs). `--zap` makes every name behave so.
+// Test controls: POST /pay/<paymentHash>[?delay=<ms>] settles an invoice (delay holds back a
+// zap receipt); GET /last returns the latest one;
 // GET /invoices/<name> lists the invoices issued for <name>@localhost:<port>;
 // POST /fail-next makes the next invoice request fail (simulates an unreachable node).
 //
@@ -19,7 +24,7 @@ import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import * as nip04 from 'nostr-tools/nip04'
 import * as nip44 from 'nostr-tools/nip44'
-import { finalizeEvent, getPublicKey } from 'nostr-tools/pure'
+import { finalizeEvent, getPublicKey, verifyEvent } from 'nostr-tools/pure'
 import { WebSocketServer } from 'ws'
 import { encodeBolt11, newPreimage } from '../test/fixtures/bolt11-encode.mjs'
 
@@ -144,6 +149,54 @@ new WebSocketServer({ port: relayPort }).on('connection', (ws) => {
   })
 })
 
+// ─── Zaps (NIP-57) ────────────────────────────────────────────────────────────
+
+const zapAll = process.argv.includes('--zap')
+const isZap = (name) => zapAll || name === 'zap'
+const relayUrl = process.env.MOCK_RELAY_URL ?? 'ws://localhost:8792'
+const zapSk = createHash('sha256').update('nampu-mock-zap-wallet').digest()
+const zapPk = getPublicKey(zapSk)
+
+function parseZapRequest(json) {
+  try {
+    const ev = JSON.parse(json)
+    return ev.kind === 9734 && verifyEvent(ev) ? ev : null
+  } catch {
+    return null
+  }
+}
+
+function publishReceipt(inv) {
+  const zr = JSON.parse(inv.zapRequest)
+  const receipt = finalizeEvent(
+    {
+      kind: 9735,
+      created_at: Math.floor(Date.now() / 1000),
+      content: '',
+      tags: [['p', zr.tags.find((t) => t[0] === 'p')?.[1] ?? ''], ['P', zr.pubkey], ['bolt11', inv.pr], ['description', inv.zapRequest], ['preimage', inv.preimage]],
+    },
+    zapSk,
+  )
+  return new Promise((resolve) => {
+    const ws = new WebSocket(relayUrl)
+    const done = (ok) => {
+      clearTimeout(timer)
+      if (!ok) console.warn(`[mock-wallet] zap receipt not published to ${relayUrl}`)
+      try {
+        ws.close()
+      } catch {}
+      resolve(ok)
+    }
+    const timer = setTimeout(() => done(false), 3000)
+    ws.onopen = () => ws.send(JSON.stringify(['EVENT', receipt]))
+    ws.onmessage = (m) => {
+      const [type, id, ok] = JSON.parse(m.data)
+      if (type === 'OK' && id === receipt.id) done(ok === true)
+    }
+    ws.onerror = () => done(false)
+  })
+}
+
 const send = (res, status, body) => {
   res.writeHead(status, { 'content-type': 'application/json' })
   res.end(JSON.stringify(body))
@@ -161,6 +214,7 @@ createServer((req, res) => {
       maxSendable: 100_000_000,
       commentAllowed: 100,
       metadata: JSON.stringify([['text/plain', `pay ${name}`]]),
+      ...(isZap(name) && { allowsNostr: true, nostrPubkey: zapPk }),
     })
   }
   if (req.method === 'GET' && a === 'cb') {
@@ -169,11 +223,14 @@ createServer((req, res) => {
       return send(res, 200, { status: 'ERROR', reason: 'node unreachable' })
     }
     const amountMsat = Number(url.searchParams.get('amount'))
+    const zapRequest = isZap(b) ? url.searchParams.get('nostr') : null
+    if (zapRequest !== null && !parseZapRequest(zapRequest)) return send(res, 200, { status: 'ERROR', reason: 'invalid zap request' })
+    const descriptionHash = zapRequest === null ? undefined : createHash('sha256').update(zapRequest).digest('hex')
     const { preimage, paymentHash } = newPreimage()
-    const pr = encodeBolt11({ amountMsat, paymentHash, expiry: 600 })
-    invoices.set(paymentHash, { preimage, pr, settled: false, name: b, amountMsat, comment: url.searchParams.get('comment') })
+    const pr = encodeBolt11({ amountMsat, paymentHash, expiry: 600, descriptionHash })
+    invoices.set(paymentHash, { preimage, pr, settled: false, name: b, amountMsat, comment: url.searchParams.get('comment'), zapRequest })
     last = { paymentHash, pr, comment: url.searchParams.get('comment') }
-    return send(res, 200, { pr, routes: [], ...(b !== 'legacy' && { verify: `${base}/verify/${paymentHash}` }) })
+    return send(res, 200, { pr, routes: [], ...(b !== 'legacy' && !isZap(b) && { verify: `${base}/verify/${paymentHash}` }) })
   }
   if (req.method === 'GET' && a === 'verify') {
     const inv = invoices.get(b)
@@ -184,12 +241,19 @@ createServer((req, res) => {
     const inv = invoices.get(b)
     if (!inv) return send(res, 404, { error: 'not found' })
     inv.settled = true
-    return send(res, 200, { ok: true })
+    if (!inv.zapRequest) return send(res, 200, { ok: true })
+    const delay = Number(url.searchParams.get('delay') ?? 0)
+    if (delay > 0) {
+      setTimeout(() => publishReceipt(inv), delay)
+      return send(res, 200, { ok: true, receipt: 'delayed' })
+    }
+    publishReceipt(inv).then((published) => send(res, 200, { ok: true, receipt: published ? 'published' : 'failed' }))
+    return
   }
   if (req.method === 'GET' && a === 'last') return send(res, 200, last)
   if (req.method === 'GET' && a === 'invoices') {
     // LNURL invoices for one address name: GET /invoices/<name>
-    const list = [...invoices.entries()].filter(([, v]) => v.name === b).map(([paymentHash, v]) => ({ paymentHash, amountMsat: v.amountMsat, comment: v.comment, settled: v.settled }))
+    const list = [...invoices.entries()].filter(([, v]) => v.name === b).map(([paymentHash, v]) => ({ paymentHash, pr: v.pr, amountMsat: v.amountMsat, comment: v.comment, settled: v.settled, zapRequest: v.zapRequest }))
     return send(res, 200, list)
   }
   if (a === 'nwc' && req.method === 'GET' && b === 'last') return send(res, 200, lastNwc)

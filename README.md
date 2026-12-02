@@ -4,7 +4,8 @@ Non-custodial Bitcoin Lightning crowdfunding that runs on the Cloudflare Workers
 [lonlaam.com](https://lonlaam.com). The code name, used for packages and resources, is **nampu** (น้ำพุ).
 
 Supporters pay creators straight from their own wallets. Each invoice comes from the creator's own
-Lightning Address, and payments are confirmed with LUD-21, so the platform never holds project money.
+Lightning Address, and payments are confirmed with LUD-21 or, for wallets without it such as Wallet of
+Satoshi, with the wallet's signed Nostr zap receipt (NIP-57). The platform never holds project money.
 
 ## Features
 
@@ -95,6 +96,7 @@ You need a Cloudflare account. Everything fits the Workers Free plan.
    | `NWC_ENC_KEY` | Automatic monthly payment: encrypts supporters' NWC strings (`openssl rand -hex 32`). Never change it once set. |
    | `RESEND_API_KEY` | Email notices for monthly sprinkles, sent through [Resend](https://resend.com) from `EMAIL_FROM`. |
    | `ANTHROPIC_API_KEY` | Machine translation of project text to English. |
+   | `ZAP_SIGNER_KEY` | Creators whose wallet has no LUD-21 but does Nostr zaps (Wallet of Satoshi): signs the zap requests whose receipts confirm payments (`openssl rand -hex 32`). Receipts are searched on the `ZAP_RELAYS` var. Rotating it strands zap invoices pending at that moment. |
 
    ```sh
    cd apps/api && npx wrangler secret put NWC_URL
@@ -102,12 +104,12 @@ You need a Cloudflare account. Everything fits the Workers Free plan.
 
 5. Build, migrate and deploy with the commands in the previous section.
 
-Creators need a Lightning Address whose wallet supports LUD-21 (`verify`). The platform checks this when
-they save it.
+Creators need a Lightning Address whose wallet supports LUD-21 (`verify`), or Nostr zaps when
+`ZAP_SIGNER_KEY` is set. The platform checks this when they save it.
 
 ### Browser e2e (`e2e/`)
 
-Playwright drives the real stack: mock wallet, `wrangler dev --env dev` with its own local state
+Playwright drives the real stack: mock wallet, mock Nostr relay for zap receipts, `wrangler dev --env dev` with its own local state
 (`apps/api/.wrangler/e2e`, reset on start) and Vite. Each spec runs at 390px (**mobile** project) and
 1280px (**desktop** project); `*.mobile.spec.ts` / `*.desktop.spec.ts` run on one layout only. Any page
 error or `console.error` fails the test.

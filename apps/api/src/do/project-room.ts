@@ -2,9 +2,10 @@ import { DurableObject } from 'cloudflare:workers'
 import type { WsInvoiceMessage, WsPaymentMessage, WsRewardsMessage, WsServerMessage } from '@nampu/types'
 import { WS_PING, WS_PONG } from '@nampu/types'
 import { and, eq, exists, sql } from 'drizzle-orm'
-import { getDb } from '../context'
+import { getDb, lnurlOptions } from '../context'
 import { invoices, projects } from '../db/schema'
 import { type Confirm, checkPayment } from '../lightning/lnurl'
+import { checkZaps } from '../lightning/zap'
 import { rewardClaims, toPublicRewards } from '../lib/rewards'
 import { hexToBytes, msatToSats, sha256Hex } from '../lib/util'
 import { toSupporter } from '../serialize'
@@ -15,15 +16,17 @@ import { migratePending } from './pending'
  *
  * - Fans out real-time events to viewers via the WebSocket Hibernation API, so idle
  *   connections cost nothing while the object is evicted from memory.
- * - Tracks that project's pending invoices in its own SQLite storage and asks the
- *   creator's wallet about each from an alarm until it settles or expires. When nothing is
- *   pending, no alarm is set and the object can hibernate.
+ * - Tracks that project's pending invoices in its own SQLite storage and checks them from an
+ *   alarm until each settles or expires: LUD-21 invoices by asking the creator's wallet, zap
+ *   invoices by one relay query covering all of them. When nothing is pending, no alarm is set
+ *   and the object can hibernate.
  */
 
 export interface TrackInvoiceInput {
   id: string
   projectId: string
   confirm: Confirm
+  bolt11: string
   paymentHash: string
   amountMsat: number
   createdAt: number
@@ -34,7 +37,10 @@ export type TrackInvoiceResult = { ok: true } | { ok: false; reason: 'too_many_p
 
 /** Cap on concurrently pending invoices per project (bounds polling cost and abuse). */
 export const MAX_PENDING = 50
-/** Verify calls per alarm run; stays well under the 50-subrequest limit per invocation. */
+/**
+ * LUD-21 verify calls per alarm run. Zap invoices add one relay socket per relay, however many
+ * are due, so a run stays well under the 50-subrequest limit per invocation.
+ */
 const MAX_POLLS_PER_ALARM = 25
 /** Keep checking a bit past expiry in case the payment raced the deadline. */
 const EXPIRY_GRACE_MS = 30_000
@@ -59,7 +65,17 @@ interface PendingRow extends Record<string, SqlStorageValue> {
   expires_at: number
   next_check_at: number
   failures: number
+  /** Empty for rows tracked before it was stored; only zap invoices need it. */
+  bolt11: string
 }
+
+interface Tracked<M extends Confirm['method']> {
+  row: PendingRow
+  confirm: Confirm<M>
+}
+
+/** What one alarm run learned about an invoice. */
+type Verdict = { status: 'paid'; preimage: string | null } | { status: 'unpaid' } | { status: 'unknown' }
 
 export class ProjectRoom extends DurableObject<Env> {
   private readonly sql: SqlStorage
@@ -79,9 +95,9 @@ export class ProjectRoom extends DurableObject<Env> {
     if (count >= MAX_PENDING) return { ok: false, reason: 'too_many_pending' }
     const nextCheckAt = Date.now() + pollInterval(0)
     this.sql.exec(
-      `INSERT OR IGNORE INTO pending (id, project_id, confirm, payment_hash, amount_msat, created_at, expires_at, next_check_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      inv.id, inv.projectId, JSON.stringify(inv.confirm), inv.paymentHash, inv.amountMsat, inv.createdAt, inv.expiresAt, nextCheckAt,
+      `INSERT OR IGNORE INTO pending (id, project_id, confirm, bolt11, payment_hash, amount_msat, created_at, expires_at, next_check_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      inv.id, inv.projectId, JSON.stringify(inv.confirm), inv.bolt11, inv.paymentHash, inv.amountMsat, inv.createdAt, inv.expiresAt, nextCheckAt,
     )
     await this.scheduleAt(nextCheckAt)
     return { ok: true }
@@ -159,39 +175,66 @@ export class ProjectRoom extends DurableObject<Env> {
 
   override async alarm(): Promise<void> {
     const now = Date.now()
-    const due = this.sql
-      .exec<PendingRow>('SELECT * FROM pending WHERE next_check_at <= ? ORDER BY next_check_at LIMIT ?', now + 500, MAX_POLLS_PER_ALARM)
-      .toArray()
-    // Checks are independent; one bad wallet must not block the others.
-    await Promise.allSettled(due.map((row) => this.check(row, now)))
+    const lud21: Tracked<'lud21'>[] = []
+    const zaps: Tracked<'zap'>[] = []
+    for (const row of this.sql.exec<PendingRow>('SELECT * FROM pending WHERE next_check_at <= ? ORDER BY next_check_at', now + 500)) {
+      const confirm = JSON.parse(row.confirm) as Confirm
+      if (confirm.method === 'zap') zaps.push({ row, confirm })
+      else if (lud21.length < MAX_POLLS_PER_ALARM) lud21.push({ row, confirm })
+    }
+    // Checks are independent; one bad wallet or relay must not block the others.
+    await Promise.allSettled([...lud21.map((t) => this.checkLud21(t, now)), this.checkZaps(zaps, now)])
     await this.scheduleNext()
   }
 
-  private async check(row: PendingRow, now: number): Promise<void> {
-    let settled = false
-    let preimage: string | null = null
+  private async checkLud21({ row, confirm }: Tracked<'lud21'>, now: number): Promise<void> {
+    let verdict: Verdict = { status: 'unknown' }
     try {
-      const res = await checkPayment(JSON.parse(row.confirm) as Confirm)
-      if (res.settled) {
-        if (res.preimage && !(await preimageMatches(res.preimage, row.payment_hash))) {
-          console.warn('verify: preimage does not match payment hash', { invoice: row.id })
-        } else {
-          settled = true
-          preimage = res.preimage
-        }
-      }
+      const res = await checkPayment(confirm, { bolt11: row.bolt11, createdAt: row.created_at }, lnurlOptions(this.env))
+      if (!res.settled) verdict = { status: 'unpaid' }
+      else if (res.preimage && !(await preimageMatches(res.preimage, row.payment_hash))) {
+        console.warn('verify: preimage does not match payment hash', { invoice: row.id })
+        verdict = { status: 'unpaid' }
+      } else verdict = { status: 'paid', preimage: res.preimage }
     } catch (e) {
       console.warn('verify failed', { invoice: row.id, error: e instanceof Error ? e.message : String(e) })
-      this.sql.exec('UPDATE pending SET failures = failures + 1 WHERE id = ?', row.id)
     }
+    await this.advance(row, verdict, now)
+  }
 
-    if (settled) return this.settle(row, preimage, now)
+  /** One relay query for every due zap invoice; receipts are validated against each invoice. */
+  private async checkZaps(tracked: Tracked<'zap'>[], now: number): Promise<void> {
+    if (!tracked.length) return
+    const zap = lnurlOptions(this.env).zap
+    let paid = new Map<string, string | null>()
+    let reachable = false
+    if (!zap) console.error('zap: ZAP_SIGNER_KEY is not set; cannot check zap invoices', { invoices: tracked.length })
+    else {
+      try {
+        const pending = tracked.map(({ row, confirm }) => ({ ...confirm, bolt11: row.bolt11, since: Math.floor(row.created_at / 1000), row }))
+        const result = await checkZaps(pending, zap.signer.pubkey)
+        paid = new Map(result.paid.map((p) => [p.zap.row.id, p.receipt.preimage]))
+        reachable = result.reachable
+      } catch (e) {
+        console.warn('zap: check failed', { error: e instanceof Error ? e.message : String(e) })
+      }
+    }
+    await Promise.allSettled(
+      tracked.map(({ row }) =>
+        this.advance(row, paid.has(row.id) ? { status: 'paid', preimage: paid.get(row.id)! } : reachable ? { status: 'unpaid' } : { status: 'unknown' }, now),
+      ),
+    )
+  }
+
+  private async advance(row: PendingRow, verdict: Verdict, now: number): Promise<void> {
+    if (verdict.status === 'paid') return this.settle(row, verdict.preimage, now)
     if (now >= row.expires_at + EXPIRY_GRACE_MS) return this.expire(row)
 
-    // Back off harder while the creator's wallet keeps failing.
+    // Back off harder while the creator's wallet (or every relay) keeps failing.
     const backoff = Math.min(2 ** row.failures, 8)
     const next = Math.min(now + pollInterval(now - row.created_at) * backoff, row.expires_at + EXPIRY_GRACE_MS)
-    this.sql.exec('UPDATE pending SET next_check_at = ? WHERE id = ?', Math.max(next, now + 1000), row.id)
+    const failures = verdict.status === 'unknown' ? row.failures + 1 : row.failures
+    this.sql.exec('UPDATE pending SET next_check_at = ?, failures = ? WHERE id = ?', Math.max(next, now + 1000), failures, row.id)
   }
 
   private async settle(row: PendingRow, preimage: string | null, now: number): Promise<void> {
@@ -245,6 +288,8 @@ export class ProjectRoom extends DurableObject<Env> {
       .where(and(eq(invoices.id, row.id), eq(invoices.status, 'pending')))
       .returning({ rewardId: invoices.rewardId })
     this.sql.exec('DELETE FROM pending WHERE id = ?', row.id)
+    // Feeds the alert for a wallet that stopped publishing receipts where we look.
+    if (expired && (JSON.parse(row.confirm) as Confirm).method === 'zap') console.warn('zap: invoice expired without a receipt', { invoice: row.id })
     this.send(`inv:${row.id}`, { type: 'invoice', invoiceId: row.id, status: 'expired' } satisfies WsInvoiceMessage)
     if (expired?.rewardId) await this.broadcastRewards(row.project_id)
   }

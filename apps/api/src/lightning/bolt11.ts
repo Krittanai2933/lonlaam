@@ -1,5 +1,5 @@
 /**
- * Minimal BOLT11 decoder: amount, timestamp, expiry and payment hash only.
+ * Minimal BOLT11 decoder: amount, timestamp, expiry, payment hash and description hash only.
  *
  * It deliberately skips signature verification: the invoice comes from the creator's
  * own LNURL-pay server, and settlement is confirmed separately via LUD-21 by checking
@@ -25,6 +25,8 @@ export interface DecodedBolt11 {
   expiry: number
   /** Lowercase hex, 32 bytes. */
   paymentHash: string
+  /** Lowercase hex sha256 of the description (`h` tag), or null when the invoice carries a plain `d` description. */
+  descriptionHash: string | null
 }
 
 export class Bolt11Error extends Error {}
@@ -50,6 +52,7 @@ export function decodeBolt11(invoice: string): DecodedBolt11 {
   const timestamp = wordsToInt(words.slice(0, 7))
   let expiry = 3600
   let paymentHash: string | null = null
+  let descriptionHash: string | null = null
 
   let i = 7
   while (i + 3 <= words.length) {
@@ -60,12 +63,14 @@ export function decodeBolt11(invoice: string): DecodedBolt11 {
     i += 3 + len
     if (tag === 'p' && len === 52 && paymentHash === null) {
       paymentHash = bytesToHex(fromWords(field, false))
+    } else if (tag === 'h' && len === 52 && descriptionHash === null) {
+      descriptionHash = bytesToHex(fromWords(field, false))
     } else if (tag === 'x') {
       expiry = wordsToInt(field)
     }
   }
   if (!paymentHash) throw new Bolt11Error('missing payment hash')
-  return { network, amountMsat, timestamp, expiry, paymentHash }
+  return { network, amountMsat, timestamp, expiry, paymentHash, descriptionHash }
 }
 
 function parseAmount(amount: string, mult: string): number | null {

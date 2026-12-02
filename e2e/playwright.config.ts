@@ -4,7 +4,7 @@ const CI = !!process.env.CI
 const API_DIR = '../apps/api'
 
 /**
- * Full-stack e2e: mock Lightning wallet (:8790) + API Worker via `wrangler dev --env dev`
+ * Full-stack e2e: mock Lightning wallet (:8790) + mock Nostr relay for its zap receipts (:8792) + API Worker via `wrangler dev --env dev`
  * with its own local state (.wrangler/e2e, reset on start) + Vite (:5173).
  * Locally, already-running dev servers are reused; tests create uniquely named data so
  * they don't depend on a clean database.
@@ -38,6 +38,12 @@ export default defineConfig({
     },
   ],
   webServer: [
+    {
+      command: 'node scripts/mock-relay.mjs',
+      cwd: API_DIR,
+      url: 'http://localhost:8792/events',
+      reuseExistingServer: !CI,
+    },
     {
       command: 'node scripts/mock-wallet.mjs',
       cwd: API_DIR,

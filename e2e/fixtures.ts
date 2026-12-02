@@ -8,6 +8,8 @@ export const WALLET = 'http://localhost:8790'
 /** Lightning Addresses served by apps/api/scripts/mock-wallet.mjs. */
 export const LN_OK = 'alice@localhost:8790'
 export const LN_NO_LUD21 = 'legacy@localhost:8790'
+/** No LUD-21, but NIP-57 zaps with signed receipts, like Wallet of Satoshi. */
+export const LN_ZAP = 'zap@localhost:8790'
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString('hex')
 let counter = 0
@@ -46,10 +48,10 @@ export async function nostrLogin(sk = nostrKey().sk): Promise<LoginResponse> {
 }
 
 /** An onboarded creator with a verified Lightning Address. */
-export async function seedCreator(name = 'E2E Creator') {
+export async function seedCreator(name = 'E2E Creator', lightningAddress = LN_OK) {
   const { token } = await nostrLogin()
   const handle = `e2e-${uid()}`
-  await call('PATCH', '/api/me', { token, body: { handle, displayName: name, lightningAddress: LN_OK } })
+  await call('PATCH', '/api/me', { token, body: { handle, displayName: name, lightningAddress } })
   return { token, handle, displayName: name }
 }
 
