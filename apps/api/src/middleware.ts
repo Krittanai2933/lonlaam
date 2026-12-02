@@ -28,3 +28,12 @@ export const requireOnboarded = createMiddleware<AppEnv>(async (c, next) => {
   }
   await next()
 })
+
+/** PLATFORM_OWNERS is a comma-separated list of creator ids. */
+export const isPlatformOwner = (env: Env, creatorId: string) => env.PLATFORM_OWNERS.split(',').some((id) => id.trim() === creatorId)
+
+/** Must run after requireCreator. */
+export const requirePlatformOwner = createMiddleware<AppEnv>(async (c, next) => {
+  if (!isPlatformOwner(c.env, c.var.creator.id)) throw new ApiError(403, 'forbidden', 'only platform owners can do this')
+  await next()
+})

@@ -1,4 +1,4 @@
-import type { Milestone, Reward, RewardText } from '@nampu/types'
+import type { LedgerCategory, Milestone, Reward, RewardText } from '@nampu/types'
 import { sql } from 'drizzle-orm'
 import { check, index, integer, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { Confirm } from '../lightning/lnurl'
@@ -286,6 +286,50 @@ export const monthlyCycles = sqliteTable(
   ],
 )
 
+/**
+ * The platform's own income and spending (/api/transparency). Rows are hidden with deleted_at,
+ * never removed, so the history stays auditable. `category` is checked by the API against
+ * LEDGER_CATEGORIES, not here: a new category would otherwise need a table rebuild.
+ */
+export const ledgerEntries = sqliteTable(
+  'ledger_entries',
+  {
+    id: text('id').primaryKey(),
+    direction: text('direction', { enum: ['income', 'expense'] }).notNull(),
+    category: text('category').$type<LedgerCategory>().notNull(),
+    /** Minor units of `currency`: sats for SAT, satang for THB. */
+    amount: integer('amount').notNull(),
+    currency: text('currency', { enum: ['SAT', 'THB'] }).notNull(),
+    /**
+     * THB only: satang per BTC on `occurred_on`, fetched or typed by the owner. An integer in the
+     * same minor unit as `amount`, so the conversion to sats is exact integer arithmetic.
+     */
+    btcThbRate: integer('btc_thb_rate'),
+    /** What every total sums: `amount` for SAT, `amount` × 10^8 / `btc_thb_rate` rounded half up for THB. */
+    amountSats: integer('amount_sats').notNull(),
+    /** YYYY-MM-DD. */
+    occurredOn: text('occurred_on').notNull(),
+    title: text('title').notNull(),
+    note: text('note').notNull().default(''),
+    receiptKey: text('receipt_key'),
+    createdAt: integer('created_at').notNull().default(now),
+    updatedAt: integer('updated_at').notNull().default(now),
+    deletedAt: integer('deleted_at'),
+  },
+  (t) => [
+    index('ledger_entries_occurred_idx').on(t.occurredOn, t.createdAt),
+    check('ledger_entries_direction_check', sql`${t.direction} IN ('income', 'expense')`),
+    check('ledger_entries_currency_check', sql`${t.currency} IN ('SAT', 'THB')`),
+    check('ledger_entries_amount_check', sql`${t.amount} > 0`),
+    check('ledger_entries_amount_sats_check', sql`${t.amountSats} > 0`),
+    check(
+      'ledger_entries_rate_check',
+      sql`(${t.currency} = 'SAT' AND ${t.btcThbRate} IS NULL AND ${t.amountSats} = ${t.amount}) OR (${t.currency} = 'THB' AND ${t.btcThbRate} > 0)`,
+    ),
+    check('ledger_entries_occurred_on_check', sql`${t.occurredOn} GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]'`),
+  ],
+)
+
 export type CreatorRow = typeof creators.$inferSelect
 export type ProjectRow = typeof projects.$inferSelect
 export type InvoiceRow = typeof invoices.$inferSelect
@@ -293,3 +337,4 @@ export type SprinkleRow = typeof sprinkles.$inferSelect
 export type SprinklePayoutRow = typeof sprinklePayouts.$inferSelect
 export type MonthlyPlanRow = typeof monthlyPlans.$inferSelect
 export type MonthlyCycleRow = typeof monthlyCycles.$inferSelect
+export type LedgerEntryRow = typeof ledgerEntries.$inferSelect

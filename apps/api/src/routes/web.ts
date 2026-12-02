@@ -10,7 +10,7 @@ export const webRoutes = new Hono<AppEnv>()
   // set, new URLs point at the R2 public domain; this route keeps older links working.
   .get('/media/:key{.+}', async (c) => {
     const key = c.req.param('key')
-    if (!key.startsWith('covers/') && !key.startsWith('images/')) return c.notFound()
+    if (!/^(covers|images|receipts)\//.test(key)) return c.notFound()
     const obj = await c.env.MEDIA.get(key, { onlyIf: c.req.raw.headers, range: c.req.raw.headers })
     if (!obj) return c.notFound()
     const headers = new Headers()

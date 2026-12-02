@@ -38,6 +38,16 @@ export const LIMITS = {
   supportersPage: { default: 20, max: 50 },
   /** Max rows in a CSV export. */
   supportersCsv: { max: 5000 },
+  /**
+   * Platform ledger: `amount` in minor units (sats or satang; 10^12 satang is 10 billion baht),
+   * `amountSats` capped at 10,000 BTC, `btcThbRate` in satang per BTC (1 baht to 10 billion baht).
+   */
+  ledger: {
+    amount: { min: 1, max: 1_000_000_000_000 },
+    sats: { max: 1_000_000_000_000 },
+    btcThbRate: { min: 100, max: 1_000_000_000_000 },
+    note: { max: 1000 },
+  },
 } as const
 
 export type CoverContentType = (typeof LIMITS.cover.types)[number]
@@ -91,6 +101,8 @@ export type ErrorCode =
   | 'email_unavailable'
   /** The chosen reward no longer exists or has none left. */
   | 'reward_unavailable'
+  /** The BTC/THB rate for that day could not be fetched; send `btcThbRate` by hand. */
+  | 'rate_unavailable'
   | 'internal'
 
 export interface ApiErrorBody {
@@ -209,7 +221,10 @@ export interface UpdateCreatorRequest {
 export type UpdateCreatorResponse = Creator
 
 /** GET /api/me */
-export type GetMeResponse = Creator
+export interface GetMeResponse extends Creator {
+  /** Listed in the PLATFORM_OWNERS var: may edit the platform ledger (/api/transparency). */
+  isPlatformOwner: boolean
+}
 
 // ─── Projects ─────────────────────────────────────────────────────────────────
 
@@ -805,6 +820,148 @@ export type WsServerMessage = WsHelloMessage | WsPaymentMessage | WsInvoiceMessa
 
 export const WS_PING = 'ping'
 export const WS_PONG = 'pong'
+
+// ─── Transparency (the platform's own income and spending) ──────────────────────
+//
+// One ledger for Lonlaam itself, not per project. Anyone can read it; only platform owners
+// (PLATFORM_OWNERS) write it. Entries are never removed, only hidden (soft delete).
+
+/** Categories allowed per direction. Add new ones here; the API parses against this registry.
+ * No manual sprinkle-share category: that income is summed live from `sprinkles`, so entering it would count it twice. */
+export const LEDGER_CATEGORIES = {
+  income: ['donation', 'other'],
+  expense: ['infra', 'tools', 'ai', 'email', 'community', 'other'],
+} as const
+export type LedgerDirection = keyof typeof LEDGER_CATEGORIES
+export const LEDGER_DIRECTIONS = ['income', 'expense'] as const satisfies readonly LedgerDirection[]
+export type LedgerCategory<D extends LedgerDirection = LedgerDirection> = (typeof LEDGER_CATEGORIES)[D][number]
+export const isLedgerCategory = <D extends LedgerDirection>(direction: D, category: string): category is LedgerCategory<D> =>
+  (LEDGER_CATEGORIES[direction] as readonly string[]).includes(category)
+
+/** `amount` is in the currency's minor unit: sats for SAT, satang (1/100 baht) for THB. */
+export const LEDGER_CURRENCIES = ['SAT', 'THB'] as const
+export type LedgerCurrency = (typeof LEDGER_CURRENCIES)[number]
+
+type ByDirection<T> = { [D in LedgerDirection]: T & { direction: D; category: LedgerCategory<D> } }[LedgerDirection]
+
+/**
+ * A THB entry's `amountSats`: satang × 10^8 / (satang per BTC), rounded half up. The API stores it
+ * and the owner's form previews it with this same function. BigInt: the product passes 2^53.
+ */
+export function thbToSats(amountSatang: number, rateSatang: number): number {
+  const num = BigInt(amountSatang) * 100_000_000n
+  const den = BigInt(rateSatang)
+  return Number((2n * num + den) / (2n * den))
+}
+
+/**
+ * What was actually paid or received. Everything is totalled in sats: a THB entry keeps its baht
+ * amount and the BTC/THB rate of `occurredOn`, and `amountSats` is converted from them.
+ */
+export type LedgerMoney =
+  | { currency: 'SAT'; amount: number; btcThbRate: null }
+  | {
+      currency: 'THB'
+      /** Satang. */
+      amount: number
+      /** Satang per BTC: the day's rate fetched by the API, or the owner's own. */
+      btcThbRate: number
+    }
+
+interface LedgerEntryFields {
+  /** Calendar date, YYYY-MM-DD. */
+  occurredOn: string
+  title: string
+  note: string
+  /** Absolute URL of the receipt image (from POST /api/transparency/receipts), or null. */
+  receiptUrl: string | null
+}
+
+export type LedgerEntry = ByDirection<
+  LedgerEntryFields &
+    LedgerMoney & {
+      id: string
+      /** Positive integer. Equals `amount` for SAT; for THB, amount × 10^8 / btcThbRate rounded half up. */
+      amountSats: number
+      createdAt: number
+      updatedAt: number
+    }
+>
+
+/**
+ * POST /api/transparency/entries (platform owner) → 201 LedgerEntry. For THB, omit `btcThbRate`
+ * and the API fetches the rate of `occurredOn` (502 `rate_unavailable` if it can't); send it to
+ * use your own rate instead.
+ */
+export type CreateLedgerEntryRequest = ByDirection<
+  Pick<LedgerEntryFields, 'occurredOn' | 'title'> &
+    Partial<Pick<LedgerEntryFields, 'note' | 'receiptUrl'>> &
+    ({ currency: 'SAT'; amount: number } | { currency: 'THB'; amount: number; btcThbRate?: number })
+>
+export type CreateLedgerEntryResponse = LedgerEntry
+
+/**
+ * PATCH /api/transparency/entries/:id (platform owner). Any subset of fields; the category must
+ * still belong to the resulting direction (422 otherwise). A THB entry whose `occurredOn` changes,
+ * or that becomes THB, gets that day's rate unless `btcThbRate` is sent; `amountSats` follows.
+ */
+export type UpdateLedgerEntryRequest = Partial<
+  LedgerEntryFields & { direction: LedgerDirection; category: LedgerCategory; amount: number; currency: LedgerCurrency; btcThbRate: number }
+>
+export type UpdateLedgerEntryResponse = LedgerEntry
+
+// DELETE /api/transparency/entries/:id (platform owner) → 204; the entry is hidden, not erased.
+
+/**
+ * GET /api/transparency/rates/:date (platform owner): the BTC/THB rate the API uses for a THB
+ * entry on that day, so the form can show the sats before saving. 502 `rate_unavailable` on failure.
+ */
+export interface GetBtcThbRateResponse {
+  /** YYYY-MM-DD. */
+  date: string
+  /** Satang per BTC. */
+  btcThbRate: number
+}
+
+/**
+ * POST /api/transparency/receipts (platform owner) — a receipt image for an entry.
+ * Same body/headers/limits as a project cover. Pass the URL as `receiptUrl`.
+ */
+export interface UploadReceiptResponse {
+  url: string
+}
+
+/** In sats. `balance` = income − expense; negative means the owner covered the difference. */
+export interface LedgerTotals {
+  income: number
+  expense: number
+  balance: number
+}
+
+/** GET /api/transparency (public) */
+export interface GetTransparencyResponse {
+  /** Visible entries, newest occurredOn first. */
+  entries: LedgerEntry[]
+  /**
+   * Monthly-sprinkle shares supporters left for Lonlaam that reached PLATFORM_ADDRESS, summed
+   * live from the sprinkles (never copied into the ledger).
+   */
+  sprinkleShare: { sats: number; count: number }
+  /**
+   * Paid support to the platform's own projects (TRANSPARENCY_PROJECTS, in that order), summed
+   * live from their paid invoices (never copied into the ledger). Unknown slugs are left out.
+   */
+  projects: TransparencyProject[]
+  /** Every entry's `amountSats`, plus `sprinkleShare` and each of `projects` as income. */
+  totals: LedgerTotals
+}
+
+export interface TransparencyProject {
+  slug: string
+  title: string
+  sats: number
+  supporters: number
+}
 
 // ─── Misc ─────────────────────────────────────────────────────────────────────
 

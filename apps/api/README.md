@@ -125,6 +125,37 @@ rotate it once set) and `RESEND_API_KEY` (email, sender `EMAIL_FROM` on a domain
 Locally both point at fixed dev values; mail lands in the mock wallet (`GET :8790/email/last`), and
 `curl localhost:8787/cdn-cgi/local/scheduled` runs the cron.
 
+## Transparency (platform ledger)
+
+One public ledger of what Lonlaam itself received and spent, not per project. Platform owners are the
+creator ids in the `PLATFORM_OWNERS` var (comma-separated); `GET /api/me` returns `isPlatformOwner`.
+
+- `GET /api/transparency`. Public. Visible entries (newest `occurredOn` first), `sprinkleShare` (monthly
+  shares with `share_status = 'paid'`, summed live from `sprinkles`, never copied into the ledger) and
+  `projects` (one per slug in the `TRANSPARENCY_PROJECTS` var, in its order: `slug`, `title`, `sats` and
+  `supporters` summed live from that project's paid invoices; unknown slugs are left out) and
+  `totals` in sats (`income`, `expense`, `balance`), with `sprinkleShare` and `projects` counted as income. A negative
+  `balance` is what the owner paid out of pocket.
+  `cache-control: public, max-age=15` for anonymous reads, `private, no-store` with a bearer token so an
+  owner sees their edit on the next read.
+- `POST /api/transparency/entries`, `PATCH /api/transparency/entries/:id`, `DELETE /api/transparency/entries/:id`.
+  Owner only (401 without a session, 403 `forbidden` for other creators, 422 on bad input; `RL_WRITE`).
+  `amount` is a positive integer in minor units: sats for `SAT`, satang for `THB`. `category` must belong to
+  `direction` per `LEDGER_CATEGORIES` in `@nampu/types`. DELETE only sets `deleted_at` (repeatable, 204), so
+  the history stays in D1.
+- Every entry has `amountSats`, which the totals sum. A THB entry also stores `btcThbRate` (satang per BTC)
+  and `amountSats = amount × 10^8 / btcThbRate`, rounded half up. Without a `btcThbRate` in the body the API
+  takes the close of Bitkub's BTC_THB daily candle for `occurredOn` (UTC day; no API key). It fetches again
+  only when `occurredOn` or the currency changes; an amount edit keeps the stored rate. If Bitkub fails or
+  has no trades that day → `502 rate_unavailable` and the owner sends `btcThbRate` by hand.
+  `GET /api/transparency/rates/:date` (owner only) returns that day's rate so the form can preview the sats.
+  `--env dev` sets `BTC_THB_RATE_FIXED` (baht) so smoke/e2e never reach Bitkub.
+- `POST /api/transparency/receipts`. Owner only. A receipt image, same body and limits as a project cover,
+  stored under `receipts/` in R2. Send the returned `url` as the entry's `receiptUrl`. Receipts are public.
+
+Locally, `scripts/dev-owner.mjs` seeds the account that `--env dev` lists in `PLATFORM_OWNERS`; the smoke
+test logs in with its fixed Nostr key.
+
 ## Free plan budget
 
 | Limit | How it is kept |

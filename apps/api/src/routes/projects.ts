@@ -1,6 +1,5 @@
 import { writeLimit } from '../lib/ratelimit'
 import type {
-  CoverContentType,
   CreateProjectResponse,
   GetProjectResponse,
   ListOwnerSupportersResponse,
@@ -26,6 +25,7 @@ import { ApiError, notFound } from '../lib/errors'
 import { rewardClaims, rewardsSchema, storedRewards } from '../lib/rewards'
 import { pageLimit, supporterPage, supporterRows } from '../lib/supporters'
 import { requestTranslation, sourceText, translateToEnglish, translationSourceHash } from '../lib/translate'
+import { putImage } from '../lib/media'
 import { msatToSats, newId } from '../lib/util'
 import { bodySchema, goalSchema, json, slugSchema, summarySchema, titleSchema } from '../lib/validate'
 import { requireCreator, requireOnboarded } from '../middleware'
@@ -92,13 +92,6 @@ const TRANSITIONS: Record<ProjectStatus, readonly ProjectStatus[]> = {
   closed: ['active'],
 }
 
-const IMAGE_EXT: Record<CoverContentType, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-}
-
 const DAY_MS = 86_400_000
 
 const endsAtInPast = () =>
@@ -115,23 +108,6 @@ async function ownProject(c: Context<AppEnv>): Promise<ProjectRow> {
 async function respond(c: Context<AppEnv>, row: ProjectRow) {
   const claims = row.rewards.length ? (await rewardClaims(c.var.db, [row.id])).get(row.id) : undefined
   return toOwnerProject(row, c.var.creator, mediaBase(c.env, c.req.url), claims)
-}
-
-/** Validates an image upload and streams it into R2 under `prefix/<projectId>/`. */
-async function putImage(c: Context<AppEnv>, prefix: 'covers' | 'images', projectId: string) {
-  const type = (c.req.header('content-type') ?? '').split(';')[0]!.trim().toLowerCase() as CoverContentType
-  const ext = IMAGE_EXT[type]
-  if (!ext) throw new ApiError(415, 'unsupported_media_type', `image must be one of ${LIMITS.cover.types.join(', ')}`)
-  const length = Number(c.req.header('content-length'))
-  if (!Number.isSafeInteger(length) || length <= 0) throw new ApiError(411, 'bad_request', 'Content-Length is required')
-  if (length > LIMITS.cover.maxBytes) throw new ApiError(413, 'payload_too_large', `image must be ≤ ${LIMITS.cover.maxBytes} bytes`)
-  if (!c.req.raw.body) throw new ApiError(400, 'bad_request', 'empty body')
-  const key = `${prefix}/${projectId}/${newId(12)}.${ext}`
-  // Raw body streamed straight into R2 (no buffering, negligible CPU).
-  await c.env.MEDIA.put(key, c.req.raw.body, {
-    httpMetadata: { contentType: type, cacheControl: 'public, max-age=31536000, immutable' },
-  })
-  return key
 }
 
 /** Window for a stats range. `tz` = minutes east of UTC. */
@@ -274,7 +250,7 @@ export const projectRoutes = new Hono<AppEnv>()
 
   .put('/:id/cover', writeLimit, async (c) => {
     const current = await ownProject(c)
-    const key = await putImage(c, 'covers', current.id)
+    const key = await putImage(c, `covers/${current.id}`)
     const [row] = await c.var.db
       .update(projects)
       .set({ coverKey: key, updatedAt: Date.now() })
@@ -315,7 +291,7 @@ export const projectRoutes = new Hono<AppEnv>()
   // Inline story images; never deleted automatically (old story revisions may still link them).
   .post('/:id/images', writeLimit, async (c) => {
     const current = await ownProject(c)
-    const key = await putImage(c, 'images', current.id)
+    const key = await putImage(c, `images/${current.id}`)
     return c.json({ url: coverUrl(mediaBase(c.env, c.req.url), key)! } satisfies UploadImageResponse, 201)
   })
 
