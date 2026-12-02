@@ -132,7 +132,9 @@ creator ids in the `PLATFORM_OWNERS` var (comma-separated); `GET /api/me` return
 
 - `GET /api/transparency`. Public. Visible entries (newest `occurredOn` first), `sprinkleShare` (monthly
   shares with `share_status = 'paid'`, summed live from `sprinkles`, never copied into the ledger) and
-  `totals` in sats (`income`, `expense`, `balance`), with `sprinkleShare` counted as income. A negative
+  `projects` (one per slug in the `TRANSPARENCY_PROJECTS` var, in its order: `slug`, `title`, `sats` and
+  `supporters` summed live from that project's paid invoices; unknown slugs are left out) and
+  `totals` in sats (`income`, `expense`, `balance`), with `sprinkleShare` and `projects` counted as income. A negative
   `balance` is what the owner paid out of pocket.
   `cache-control: public, max-age=15` for anonymous reads, `private, no-store` with a bearer token so an
   owner sees their edit on the next read.

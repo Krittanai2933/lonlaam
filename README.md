@@ -84,6 +84,8 @@ You need a Cloudflare account. Everything fits the Workers Free plan.
    - `PLATFORM_OWNERS`, the creator ids (comma-separated) allowed to edit the public income and
      spending ledger at `/api/transparency`. Log in once and read your id from `GET /api/me`.
      Empty means nobody can edit it.
+   - `TRANSPARENCY_PROJECTS`, the slugs (comma-separated) of the platform's own projects. Their
+     paid support shows on `/transparency` as automatic income. Empty means none.
    - The rate limit `namespace_id`s, if they clash with another Worker in your account.
 
    Then run `pnpm --filter @nampu/api cf-typegen`.

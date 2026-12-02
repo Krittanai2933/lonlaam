@@ -1,7 +1,7 @@
 import type { GetBtcThbRateResponse, GetMeResponse, GetTransparencyResponse, LedgerEntry, UploadReceiptResponse } from '@nampu/types'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getDb } from '../src/context'
-import { creators, sessions, sprinkles } from '../src/db/schema'
+import { creators, invoices, projects, sessions, sprinkles } from '../src/db/schema'
 import worker from '../src/index'
 import { sha256Hex } from '../src/lib/util'
 import { memoryD1 } from './d1.mjs'
@@ -51,7 +51,7 @@ beforeEach(async () => {
   closes = { '2026-11-01': 3_450_000, '2026-11-03': 3_500_000, '2026-11-15': 2_000_000 }
   vi.stubGlobal('fetch', vi.fn(bitkub))
   const d1 = memoryD1()
-  env = { DB: d1, MEDIA: memoryR2(), PLATFORM_OWNERS: 'someone-else, owner', PUBLIC_ORIGIN: '', MEDIA_ORIGIN: '' } as unknown as Env
+  env = { DB: d1, MEDIA: memoryR2(), PLATFORM_OWNERS: 'someone-else, owner', TRANSPARENCY_PROJECTS: '', PUBLIC_ORIGIN: '', MEDIA_ORIGIN: '' } as unknown as Env
   const db = getDb(d1)
   const expiresAt = Date.now() + 60_000
   await db.insert(creators).values([{ id: 'owner' }, { id: 'other' }])
@@ -249,6 +249,45 @@ describe('sprinkle share', () => {
     const t = await read()
     expect(t.sprinkleShare).toEqual({ sats: 150, count: 2 })
     expect(t.totals.income).toBe(21_150)
+    expect(t.entries).toHaveLength(1)
+  })
+})
+
+describe('platform projects', () => {
+  it("counts paid support to TRANSPARENCY_PROJECTS as income, computed live, in the var's order", async () => {
+    const db = getDb(env.DB)
+    await db.insert(projects).values([
+      { id: 'p1', creatorId: 'owner', slug: 'nampu', title: 'น้ำพุ', status: 'active' },
+      { id: 'p2', creatorId: 'owner', slug: 'docs', title: 'Docs', status: 'active' },
+      { id: 'p3', creatorId: 'other', slug: 'elsewhere', title: 'Not ours', status: 'active' },
+    ])
+    const invoice = (id: string, projectId: string, amountMsat: number, status: 'paid' | 'pending' | 'expired') => ({
+      id,
+      projectId,
+      amountMsat,
+      status,
+      bolt11: 'lnbc',
+      paymentHash: id,
+      confirm: { method: 'lud21' as const, verifyUrl: 'https://example.com/verify' },
+      expiresAt: 0,
+    })
+    await db.insert(invoices).values([
+      invoice('a', 'p1', 21_000, 'paid'),
+      invoice('b', 'p1', 1_500, 'paid'),
+      invoice('c', 'p1', 50_000, 'pending'),
+      invoice('d', 'p1', 50_000, 'expired'),
+      invoice('e', 'p3', 99_000, 'paid'),
+    ])
+    expect((await read()).projects).toEqual([])
+
+    Object.assign(env, { TRANSPARENCY_PROJECTS: ' docs, missing ,nampu' })
+    await create(donation)
+    const t = await read()
+    expect(t.projects).toEqual([
+      { slug: 'docs', title: 'Docs', sats: 0, supporters: 0 },
+      { slug: 'nampu', title: 'น้ำพุ', sats: 22, supporters: 2 },
+    ])
+    expect(t.totals).toEqual({ income: 21_022, expense: 0, balance: 21_022 })
     expect(t.entries).toHaveLength(1)
   })
 })

@@ -947,8 +947,20 @@ export interface GetTransparencyResponse {
    * live from the sprinkles (never copied into the ledger).
    */
   sprinkleShare: { sats: number; count: number }
-  /** Every entry's `amountSats`, plus `sprinkleShare` as income. */
+  /**
+   * Paid support to the platform's own projects (TRANSPARENCY_PROJECTS, in that order), summed
+   * live from their paid invoices (never copied into the ledger). Unknown slugs are left out.
+   */
+  projects: TransparencyProject[]
+  /** Every entry's `amountSats`, plus `sprinkleShare` and each of `projects` as income. */
   totals: LedgerTotals
+}
+
+export interface TransparencyProject {
+  slug: string
+  title: string
+  sats: number
+  supporters: number
 }
 
 // ─── Misc ─────────────────────────────────────────────────────────────────────

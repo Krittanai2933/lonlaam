@@ -739,7 +739,21 @@ step('closed project rejects invoices')
   assert.equal(before.headers.get('cache-control'), 'public, max-age=15')
   // The monthly step forwarded one 100-sat share to PLATFORM_ADDRESS.
   assert.deepEqual(before.json.sprinkleShare, { sats: 100, count: 1 })
+  assert.deepEqual(before.json.projects, [], 'TRANSPARENCY_PROJECTS names nampu-dev, which does not exist yet')
   assert.deepEqual(before.json.totals, { income: 100, expense: 0, balance: 100 })
+
+  const platformProject = await call('POST', '/api/projects', { token, body: { slug: 'nampu-dev', title: 'Nampu (dev)', summary: 'The platform itself' } })
+  assert.equal(platformProject.status, 201, JSON.stringify(platformProject.json))
+  assert.equal((await call('PATCH', `/api/projects/${platformProject.json.id}`, { token, body: { status: 'active' } })).status, 200)
+  for (const amountSats of [21, 13]) {
+    const inv = await call('POST', '/api/p/nampu-dev/invoices', { body: { amountSats } })
+    assert.equal(inv.status, 201, JSON.stringify(inv.json))
+    await fetch(`${WALLET}/pay/${(await (await fetch(`${WALLET}/last`)).json()).paymentHash}`, { method: 'POST' })
+    for (let i = 0; i < 75 && (await call('GET', `/api/invoices/${inv.json.id}`)).json.status !== 'paid'; i++) await sleep(200)
+  }
+  const supported = (await call('GET', '/api/transparency')).json
+  assert.deepEqual(supported.projects, [{ slug: 'nampu-dev', title: 'Nampu (dev)', sats: 34, supporters: 2 }])
+  assert.deepEqual(supported.totals, { income: 134, expense: 0, balance: 134 }, 'platform project support is income')
   // --env dev fixes BTC_THB_RATE_FIXED at ฿3,450,000, so no rate is fetched.
   const rate = await call('GET', '/api/transparency/rates/2026-11-01', { token: owner.token })
   assert.deepEqual(rate.json, { date: '2026-11-01', btcThbRate: 345_000_000 })
@@ -768,8 +782,8 @@ step('closed project rejects invoices')
   const after = await call('GET', '/api/transparency', { token: owner.token })
   assert.equal(after.headers.get('cache-control'), 'private, no-store')
   assert.deepEqual(after.json.entries.map((e) => [e.id, e.amount]), [[created.json.id, 50_000]])
-  assert.deepEqual(after.json.totals, { income: 100, expense: 14_493, balance: -14_393 })
-  step('transparency: owner adds/edits/deletes entries with a receipt, THB converted to sats at the day rate, others 401/403, sprinkle share counted live')
+  assert.deepEqual(after.json.totals, { income: 134, expense: 14_493, balance: -14_359 })
+  step('transparency: owner adds/edits/deletes entries with a receipt, THB converted to sats at the day rate, others 401/403, sprinkle share and platform project support counted live')
 }
 
 // Rate limiting: RL_WRITE keeps its production limit (30/min per creator) in --env dev.

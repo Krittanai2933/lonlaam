@@ -94,6 +94,9 @@
     // Comma-separated creator ids (GET /api/me → id) allowed to edit the public income and
     // spending ledger at /api/transparency. Empty = nobody can edit it.
     "PLATFORM_OWNERS": "kth2snrac1yd8vqysate",
+    // Comma-separated slugs of the platform's own projects: their paid support is shown as automatic
+    // income at /transparency and added to its totals. Empty = none.
+    "TRANSPARENCY_PROJECTS": "nampu",
     // Relays named in zap requests and searched for zap receipts (comma-separated), for creators
     // whose wallet has no LUD-21 verify (Wallet of Satoshi). Each must accept WebSockets from
     // Workers: nostr.wine and relay.damus.io answer them 403 (src/lightning/zap.ts skips those).
@@ -122,6 +125,8 @@
         "PLATFORM_ADDRESS": "lonlaam@localhost:8790",
         // The account scripts/dev-owner.mjs seeds (fixed Nostr key) for smoke/e2e.
         "PLATFORM_OWNERS": "devplatformowner",
+        // The smoke test and e2e create this project and pay it.
+        "TRANSPARENCY_PROJECTS": "nampu-dev",
         // Dev only: THB ledger entries use this BTC/THB rate (baht) instead of fetching Bitkub,
         // so smoke/e2e run offline. Never set it in production.
         "BTC_THB_RATE_FIXED": "3450000",

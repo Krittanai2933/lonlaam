@@ -8,17 +8,18 @@ import type {
   LedgerEntry,
   LedgerMoney,
   LedgerTotals,
+  TransparencyProject,
   UpdateLedgerEntryResponse,
   UploadReceiptResponse,
 } from '@nampu/types'
 import { LEDGER_CURRENCIES, LEDGER_DIRECTIONS, LIMITS, isLedgerCategory, thbToSats } from '@nampu/types'
-import { and, desc, eq, isNull, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import type { Context } from 'hono'
 import { every } from 'hono/combine'
 import * as v from 'valibot'
 import { type AppEnv, mediaBase } from '../context'
-import { type LedgerEntryRow, ledgerEntries, sprinkles } from '../db/schema'
+import { type LedgerEntryRow, invoices, ledgerEntries, projects, sprinkles } from '../db/schema'
 import { btcThbRateOn } from '../lib/btc-thb'
 import { ApiError, notFound } from '../lib/errors'
 import { putImage } from '../lib/media'
@@ -110,10 +111,31 @@ const toEntry = (r: LedgerEntryRow, media: string) =>
     updatedAt: r.updatedAt,
   }) as LedgerEntry
 
-function ledgerTotals(entries: Pick<LedgerEntry, 'direction' | 'amountSats'>[], sprinkleShareSats: number): LedgerTotals {
-  const sum = { income: sprinkleShareSats, expense: 0 }
+function ledgerTotals(entries: Pick<LedgerEntry, 'direction' | 'amountSats'>[], automaticIncomeSats: number): LedgerTotals {
+  const sum = { income: automaticIncomeSats, expense: 0 }
   for (const e of entries) sum[e.direction] += e.amountSats
   return { ...sum, balance: sum.income - sum.expense }
+}
+
+/** TRANSPARENCY_PROJECTS: comma-separated slugs of projects whose paid support is platform income. */
+async function platformProjects(c: Context<AppEnv>): Promise<TransparencyProject[]> {
+  const slugs = c.env.TRANSPARENCY_PROJECTS.split(',').map((s) => s.trim()).filter(Boolean)
+  if (slugs.length === 0) return []
+  const rows = await c.var.db
+    .select({
+      slug: projects.slug,
+      title: projects.title,
+      msat: sql<number>`COALESCE(SUM(${invoices.amountMsat}), 0)`,
+      supporters: sql<number>`COUNT(${invoices.id})`,
+    })
+    .from(projects)
+    .leftJoin(invoices, and(eq(invoices.projectId, projects.id), eq(invoices.status, 'paid')))
+    .where(inArray(projects.slug, slugs))
+    .groupBy(projects.id)
+  return slugs.flatMap((slug) => {
+    const r = rows.find((row) => row.slug === slug)
+    return r ? [{ slug, title: r.title, sats: msatToSats(r.msat), supporters: r.supporters }] : []
+  })
 }
 
 async function visibleEntry(c: Context<AppEnv>) {
@@ -129,12 +151,13 @@ const ownerWrite = every(ownerOnly, writeLimit)
 
 export const transparencyRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {
-    const [rows, [share]] = await Promise.all([
+    const [rows, [share], platform] = await Promise.all([
       c.var.db.select().from(ledgerEntries).where(isNull(ledgerEntries.deletedAt)).orderBy(desc(ledgerEntries.occurredOn), desc(ledgerEntries.createdAt)),
       c.var.db
         .select({ msat: sql<number>`COALESCE(SUM(${sprinkles.shareMsat}), 0)`, count: sql<number>`COUNT(*)` })
         .from(sprinkles)
         .where(eq(sprinkles.shareStatus, 'paid')),
+      platformProjects(c),
     ])
     const media = mediaBase(c.env, c.req.url)
     const entries = rows.map((r) => toEntry(r, media))
@@ -142,7 +165,8 @@ export const transparencyRoutes = new Hono<AppEnv>()
     // Owners refetch right after editing, so only anonymous reads are cacheable.
     c.header('cache-control', c.req.header('authorization') ? 'private, no-store' : 'public, max-age=15')
     c.header('vary', 'authorization')
-    return c.json({ entries, sprinkleShare, totals: ledgerTotals(entries, sprinkleShare.sats) } satisfies GetTransparencyResponse)
+    const automatic = platform.reduce((sum, p) => sum + p.sats, sprinkleShare.sats)
+    return c.json({ entries, sprinkleShare, projects: platform, totals: ledgerTotals(entries, automatic) } satisfies GetTransparencyResponse)
   })
 
   .get('/rates/:date', ownerOnly, async (c) => {
