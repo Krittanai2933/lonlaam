@@ -12,6 +12,7 @@ import { monthlyRoutes } from './routes/monthly'
 import { projectRoutes } from './routes/projects'
 import { publicRoutes } from './routes/public'
 import { sprinkleRoutes } from './routes/sprinkles'
+import { transparencyRoutes } from './routes/transparency'
 import { webRoutes } from './routes/web'
 
 export { ProjectRoom } from './do/project-room'
@@ -29,6 +30,7 @@ const api = new Hono<AppEnv>()
   .route('/', publicRoutes)
   .route('/sprinkles', sprinkleRoutes)
   .route('/monthly', monthlyRoutes)
+  .route('/transparency', transparencyRoutes)
 
 const app = new Hono<AppEnv>()
   .use(canonicalHost)

@@ -85,6 +85,13 @@
       "when": 1796199265354,
       "tag": "0011_invoice_confirm",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796205520449,
+      "tag": "0012_platform_ledger",
+      "breakpoints": true
     }
   ]
 }

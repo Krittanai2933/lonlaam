@@ -6,6 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
 import { finalizeEvent } from 'nostr-tools/pure'
+import { DEV_OWNER_ID, DEV_OWNER_SK, DEV_OWNER_SQL } from './dev-owner.mjs'
 
 const API = 'http://localhost:8787'
 const WALLET_PORT = 8790
@@ -69,6 +70,7 @@ const step = (name) => console.log(`✓ ${name}`)
 
 execSync('node ../../scripts/ensure-web-dist.mjs', { stdio: 'inherit' })
 execSync('rm -rf .wrangler/state && npx wrangler d1 migrations apply nampu --local --env dev', { stdio: 'ignore' })
+execSync(`npx wrangler d1 execute nampu --local --env dev --command "${DEV_OWNER_SQL}"`, { stdio: 'ignore' })
 start('node', ['scripts/mock-relay.mjs'], { MOCK_RELAY_PORT: String(RELAY_PORT) })
 start('node', ['scripts/mock-wallet.mjs'], { MOCK_WALLET_PORT: String(WALLET_PORT), MOCK_RELAY_URL: `ws://localhost:${RELAY_PORT}` })
 start('npx', ['wrangler', 'dev', '--env', 'dev', '--port', '8787'])
@@ -722,6 +724,52 @@ step('closed project rejects invoices')
   const receipts = (await (await fetch(`http://localhost:${RELAY_PORT}/events`)).json()).filter((e) => e.tags.some((t) => t[0] === 'bolt11' && t[1] === second.pr))
   assert.equal(receipts.length, 3, 'forged + two genuine receipts were on the relay')
   step('zap: duplicate receipts counted once')
+}
+
+// ─── Transparency: the platform's own ledger, edited by PLATFORM_OWNERS ───────
+{
+  const owner = (await nostrLogin(DEV_OWNER_SK)).res.json
+  assert.equal(owner.creator.id, DEV_OWNER_ID, 'dev owner seeded')
+  const me = (await call('GET', '/api/me', { token: owner.token })).json
+  assert.equal(me.isPlatformOwner, true)
+  assert.equal((await call('GET', '/api/me', { token })).json.isPlatformOwner, false)
+
+  const before = await call('GET', '/api/transparency')
+  assert.equal(before.status, 200)
+  assert.equal(before.headers.get('cache-control'), 'public, max-age=15')
+  // The monthly step forwarded one 100-sat share to PLATFORM_ADDRESS.
+  assert.deepEqual(before.json.sprinkleShare, { sats: 100, count: 1 })
+  assert.deepEqual(before.json.totals, { income: 100, expense: 0, balance: 100 })
+  // --env dev fixes BTC_THB_RATE_FIXED at ฿3,450,000, so no rate is fetched.
+  const rate = await call('GET', '/api/transparency/rates/2026-11-01', { token: owner.token })
+  assert.deepEqual(rate.json, { date: '2026-11-01', btcThbRate: 345_000_000 })
+
+  const entry = { direction: 'expense', category: 'infra', amount: 35_000, currency: 'THB', occurredOn: '2026-11-01', title: 'Domain' }
+  assert.equal((await call('POST', '/api/transparency/entries', { body: entry })).status, 401)
+  const denied = await call('POST', '/api/transparency/entries', { token, body: entry })
+  assert.equal(denied.status, 403)
+  assert.equal(denied.json.error.code, 'forbidden')
+  assert.equal((await call('POST', '/api/transparency/entries', { token: owner.token, body: { ...entry, currency: 'USD' } })).status, 422)
+  assert.equal((await call('POST', '/api/transparency/entries', { token: owner.token, body: { ...entry, amount: -1 } })).status, 422)
+
+  const receipt = await call('POST', '/api/transparency/receipts', { token: owner.token, body: png, headers: { 'content-type': 'image/png' } })
+  assert.equal(receipt.status, 201, JSON.stringify(receipt.json))
+  assert.match(receipt.json.url, /\/media\/receipts\//)
+  assert.equal((await fetch(receipt.json.url)).headers.get('content-type'), 'image/png')
+  const created = await call('POST', '/api/transparency/entries', { token: owner.token, body: { ...entry, receiptUrl: receipt.json.url } })
+  assert.equal(created.status, 201, JSON.stringify(created.json))
+  assert.equal(created.json.receiptUrl, receipt.json.url)
+  assert.deepEqual([created.json.btcThbRate, created.json.amountSats], [345_000_000, 10_145])
+  const temp = await call('POST', '/api/transparency/entries', { token: owner.token, body: { ...entry, amount: 1_000, title: 'Typo' } })
+  const edited = await call('PATCH', `/api/transparency/entries/${created.json.id}`, { token: owner.token, body: { amount: 50_000 } })
+  assert.deepEqual([edited.json.amount, edited.json.amountSats], [50_000, 14_493])
+  assert.equal((await call('DELETE', `/api/transparency/entries/${temp.json.id}`, { token: owner.token })).status, 204)
+
+  const after = await call('GET', '/api/transparency', { token: owner.token })
+  assert.equal(after.headers.get('cache-control'), 'private, no-store')
+  assert.deepEqual(after.json.entries.map((e) => [e.id, e.amount]), [[created.json.id, 50_000]])
+  assert.deepEqual(after.json.totals, { income: 100, expense: 14_493, balance: -14_393 })
+  step('transparency: owner adds/edits/deletes entries with a receipt, THB converted to sats at the day rate, others 401/403, sprinkle share counted live')
 }
 
 // Rate limiting: RL_WRITE keeps its production limit (30/min per creator) in --env dev.

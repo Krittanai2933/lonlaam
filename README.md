@@ -81,6 +81,9 @@ You need a Cloudflare account. Everything fits the Workers Free plan.
    - `SITE_NAME` and `EMAIL_FROM`.
    - `PLATFORM_ADDRESS`, the Lightning Address that receives the platform's share of monthly
      sprinkles. Leave it empty to keep that share in the platform wallet.
+   - `PLATFORM_OWNERS`, the creator ids (comma-separated) allowed to edit the public income and
+     spending ledger at `/api/transparency`. Log in once and read your id from `GET /api/me`.
+     Empty means nobody can edit it.
    - The rate limit `namespace_id`s, if they clash with another Worker in your account.
 
    Then run `pnpm --filter @nampu/api cf-typegen`.
@@ -140,7 +143,7 @@ Workers Rate Limiting bindings (Free plan; per Cloudflare location, 60s window),
 | `RL_INVOICE` | `POST /api/p/:slug/invoices` | IP | 10 |
 | `RL_AUTH` | Nostr challenge + login, LNURL-auth start | IP | 20 |
 | `RL_POLL` | LNURL-auth wallet callback + browser poll | IP | 60 |
-| `RL_WRITE` | `PATCH /api/me` (Lightning Address probe), project create/update, uploads | creator | 30 |
+| `RL_WRITE` | `PATCH /api/me` (Lightning Address probe), project create/update, uploads, ledger writes | creator | 30 |
 
 Over the limit → `429 rate_limited` with `Retry-After: 60`. `--env dev` raises all but `RL_WRITE` so
 the smoke/e2e/seed scripts can run; the smoke test checks the real 429. The `namespace_id`s must be

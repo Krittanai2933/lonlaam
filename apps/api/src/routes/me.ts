@@ -10,7 +10,7 @@ import { probeLightningAddress } from '../lightning/lnurl'
 import { decodeNpub } from '../lib/bech32'
 import { ApiError } from '../lib/errors'
 import { displayNameSchema, handleSchema, json, lightningAddressSchema } from '../lib/validate'
-import { requireCreator, requireOnboarded } from '../middleware'
+import { isPlatformOwner, requireCreator, requireOnboarded } from '../middleware'
 import { rewardClaims } from '../lib/rewards'
 import { toCreator, toOwnerProject } from '../serialize'
 
@@ -23,7 +23,7 @@ const updateCreatorBody = v.object({
 
 export const meRoutes = new Hono<AppEnv>()
   .use(requireCreator)
-  .get('/', (c) => c.json(toCreator(c.var.creator) satisfies GetMeResponse))
+  .get('/', (c) => c.json({ ...toCreator(c.var.creator), isPlatformOwner: isPlatformOwner(c.env, c.var.creator.id) } satisfies GetMeResponse))
 
   .patch('/', writeLimit, json(updateCreatorBody), async (c) => {
     const body = c.req.valid('json')

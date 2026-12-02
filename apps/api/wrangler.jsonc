@@ -91,6 +91,9 @@
     // Lightning Address that receives the share supporters leave for Lonlaam on monthly sprinkles
     // (forwarded from the platform wallet after the projects are paid). Empty = keep it there.
     "PLATFORM_ADDRESS": "krittanai@peanjaroen.com",
+    // Comma-separated creator ids (GET /api/me → id) allowed to edit the public income and
+    // spending ledger at /api/transparency. Empty = nobody can edit it.
+    "PLATFORM_OWNERS": "kth2snrac1yd8vqysate",
     // Relays named in zap requests and searched for zap receipts (comma-separated), for creators
     // whose wallet has no LUD-21 verify (Wallet of Satoshi). Each must accept WebSockets from
     // Workers: nostr.wine and relay.damus.io answer them 403 (src/lightning/zap.ts skips those).
@@ -117,6 +120,11 @@
         "ALLOW_INSECURE_LNURL": "true",
         "EMAIL_FROM": "ล้นหลาม (dev) <dev@localhost>",
         "PLATFORM_ADDRESS": "lonlaam@localhost:8790",
+        // The account scripts/dev-owner.mjs seeds (fixed Nostr key) for smoke/e2e.
+        "PLATFORM_OWNERS": "devplatformowner",
+        // Dev only: THB ledger entries use this BTC/THB rate (baht) instead of fetching Bitkub,
+        // so smoke/e2e run offline. Never set it in production.
+        "BTC_THB_RATE_FIXED": "3450000",
         // Fixed dev-only key. Email goes to the mock wallet (GET :8790/email/last) instead of Resend.
         "NWC_ENC_KEY": "6e616d70752d6465762d6f6e6c792d6e77632d656e632d6b65792d3030303030",
         "RESEND_API_KEY": "mock",
