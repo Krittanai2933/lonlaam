@@ -3,7 +3,6 @@ import { DISCOVER_SORTS, PROJECT_CATEGORIES } from '@nampu/types'
 import { ApiError } from './errors'
 
 export const DISCOVER_LIMIT = { default: 12, max: 48 } as const
-export const TOP_LIMIT = { default: 3, max: 10 } as const
 export const LEADERBOARD_LIMIT = { default: 5, max: 20 } as const
 /** Offset paging stops here; deeper pages aren't useful for discovery and cost D1 reads. */
 export const MAX_OFFSET = 1000
