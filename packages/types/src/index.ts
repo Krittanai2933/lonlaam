@@ -430,15 +430,6 @@ export interface ListProjectsResponse {
   nextCursor: string | null
 }
 
-/**
- * GET /api/projects/top?limit= (default 3, max 10)
- * All-time most-funded public projects (active or closed, any end date) by sats raised, desc.
- * Projects with nothing raised are left out. Cacheable for ~60s.
- */
-export interface TopProjectsResponse {
-  projects: ProjectSummary[]
-}
-
 /** GET /api/p/:slug/leaderboard?limit= (default 5, max 20) — largest single payments, desc. */
 export interface LeaderboardResponse {
   leaders: Supporter[]
