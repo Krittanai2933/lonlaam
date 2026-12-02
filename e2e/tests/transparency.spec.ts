@@ -2,7 +2,7 @@ import type { GetTransparencyResponse, LedgerEntry } from '@nampu/types'
 import type { Page } from '@playwright/test'
 import { call, expect, ownerLogin, PIXEL, seedCreator, signInAs, test, uid } from '../fixtures'
 
-const baht = (satang: number) => `฿${(satang / 100).toLocaleString('en-US', { minimumFractionDigits: satang % 100 ? 2 : 0, maximumFractionDigits: 2 })}`
+const sats = (n: number) => `${n.toLocaleString('en-US')} sats`
 
 const ledger = (token: string) => call<GetTransparencyResponse>('GET', '/api/transparency', { token })
 
@@ -24,9 +24,12 @@ test('anyone reads the ledger; only the platform owner gets edit controls', asyn
   await expect(page.getByRole('heading', { level: 1, name: 'เปิดบัญชีล้นหลาม' })).toBeVisible()
   const row = page.getByTestId('ledger-entry').filter({ hasText: title })
   await expect(row).toContainText('lonlaam.com หนึ่งปี')
-  await expect(row).toContainText('-฿350')
+  // --env dev pins BTC_THB_RATE_FIXED at ฿3,450,000: ฿350 is 10,144.93 sats, rounded half up.
+  await expect(row).toContainText('-10,145 sats')
+  await expect(row).toContainText('฿350')
+  await expect(row).toContainText('1 BTC = ฿3,450,000')
   await expect(row).toContainText('เซิร์ฟเวอร์และโดเมน')
-  const segment = page.getByTestId('breakdown-THB').getByTitle(/^เซิร์ฟเวอร์และโดเมน/)
+  const segment = page.getByTestId('breakdown').getByTitle(/^เซิร์ฟเวอร์และโดเมน/)
   await expect(segment).toBeVisible()
   expect(await segment.evaluate((el) => getComputedStyle(el).backgroundColor), 'segment is filled').not.toBe('rgba(0, 0, 0, 0)')
   await expect(page.getByRole('button', { name: 'เพิ่มรายการ' })).toHaveCount(0)
@@ -49,41 +52,50 @@ test('anyone reads the ledger; only the platform owner gets edit controls', asyn
 
 test('the owner adds, edits and deletes an entry in place, and the totals follow', async ({ page }) => {
   const owner = await ownerLogin()
-  const spentBefore = (await ledger(owner)).totals.THB.expense
+  const spentBefore = (await ledger(owner)).totals.expense
   const title = `ค่าเซิร์ฟเวอร์ ${uid()}`
-  const spent = page.getByTestId('totals-THB').locator('dd').nth(1)
+  const spent = page.getByTestId('totals').locator('dd').nth(1)
 
   await signInAs(page, owner)
   await page.goto('/transparency')
-  await expect(spent).toHaveText(baht(spentBefore))
+  await expect(spent).toHaveText(sats(spentBefore))
   await page.evaluate(() => ((window as unknown as { __sameDocument: boolean }).__sameDocument = true))
 
   await page.getByRole('button', { name: 'เพิ่มรายการ' }).click()
   const form = page.getByRole('form', { name: 'เพิ่มรายการ' })
   await form.getByLabel('จำนวน').fill('123.45')
+  await expect(form.getByTestId('rate')).toContainText('1 BTC = ฿3,450,000')
+  await expect(form.getByTestId('rate-sats')).toHaveText('= 3,578 sats')
   await form.getByLabel('ชื่อรายการ').fill(title)
   await form.getByLabel('หมายเหตุ').fill('เดือนพฤศจิกายน')
   await form.locator('input[type=file]').setInputFiles({ name: 'receipt.png', mimeType: 'image/png', buffer: PIXEL })
   await expect(form.getByRole('img', { name: 'ใบเสร็จ' })).toBeVisible()
-  await form.getByRole('button', { name: 'บันทึก' }).click()
+  await form.getByRole('button', { name: 'บันทึก', exact: true }).click()
 
   const row = page.getByTestId('ledger-entry').filter({ hasText: title })
-  await expect(row).toContainText('-฿123.45')
+  await expect(row).toContainText('-3,578 sats')
+  await expect(row).toContainText('฿123.45')
   await expect(row.getByRole('link', { name: 'ดูใบเสร็จ' })).toHaveAttribute('href', /\/receipts\//)
-  await expect(spent).toHaveText(baht(spentBefore + 12_345))
+  await expect(spent).toHaveText(sats(spentBefore + 3_578))
 
   await row.getByRole('button', { name: `แก้ไข ${title}` }).click()
   const editForm = page.getByRole('form', { name: `แก้ไข ${title}` })
   await expect(editForm.getByLabel('จำนวน')).toHaveValue('123.45')
+  await expect(editForm.getByTestId('rate')).toContainText('อัตรา BTC/THB ที่บันทึกไว้')
   await editForm.getByLabel('จำนวน').fill('200')
-  await editForm.getByRole('button', { name: 'บันทึก' }).click()
-  await expect(row).toContainText('-฿200')
-  await expect(spent).toHaveText(baht(spentBefore + 20_000))
+  await editForm.getByRole('button', { name: 'ใช้อัตราของตัวเอง' }).click()
+  await expect(editForm.getByLabel('อัตราของคุณ (บาทต่อ 1 BTC)')).toHaveValue('3450000')
+  await editForm.getByLabel('อัตราของคุณ (บาทต่อ 1 BTC)').fill('4,000,000')
+  await expect(editForm.getByTestId('rate-sats')).toHaveText('= 5,000 sats')
+  await editForm.getByRole('button', { name: 'บันทึก', exact: true }).click()
+  await expect(row).toContainText('-5,000 sats')
+  await expect(row).toContainText('1 BTC = ฿4,000,000')
+  await expect(spent).toHaveText(sats(spentBefore + 5_000))
   expect(await page.evaluate(() => (window as unknown as { __sameDocument?: boolean }).__sameDocument), 'no reload').toBe(true)
   await noHorizontalScroll(page)
 
   await page.reload()
-  await expect(row).toContainText('-฿200')
+  await expect(row).toContainText('-5,000 sats')
 
   page.once('dialog', (d) => {
     expect(d.message()).toContain(title)
@@ -92,15 +104,37 @@ test('the owner adds, edits and deletes an entry in place, and the totals follow
   await row.getByRole('button', { name: `แก้ไข ${title}` }).click()
   await page.getByRole('form', { name: `แก้ไข ${title}` }).getByRole('button', { name: 'ลบรายการ' }).click()
   await expect(row).toHaveCount(0)
-  await expect(spent).toHaveText(baht(spentBefore))
+  await expect(spent).toHaveText(sats(spentBefore))
 })
 
 test('an empty ledger says so', async ({ page }) => {
-  const empty: GetTransparencyResponse = { entries: [], sprinkleShare: { sats: 0, count: 0 }, totals: { SAT: { income: 0, expense: 0 }, THB: { income: 0, expense: 0 } } }
+  const empty: GetTransparencyResponse = { entries: [], sprinkleShare: { sats: 0, count: 0 }, totals: { income: 0, expense: 0, balance: 0 } }
   await page.route('**/api/transparency', (r) => r.fulfill({ json: empty }))
   await page.goto('/transparency')
   await expect(page.getByText('ยังไม่มีรายการ เมื่อมีรายรับหรือรายจ่ายจะแสดงที่นี่')).toBeVisible()
   await expect(page.getByText('ยังไม่มีรายจ่าย')).toBeVisible()
-  await expect(page.getByTestId('totals-SAT')).toContainText('0 sats')
-  await expect(page.getByTestId('totals-THB')).toContainText('฿0')
+  await expect(page.getByTestId('totals').locator('dd')).toHaveText(['0 sats', '0 sats', '0 sats'])
+})
+
+test('when spending passes income, the card says the owner covered it instead of a negative balance', async ({ page }) => {
+  const owner = await ownerLogin()
+  const { totals } = await ledger(owner)
+  // About max(balance, 0) + 60,000 sats at the dev rate (฿3,450,000/BTC, so 1 sat = 3.45 satang).
+  const satang = Math.round((Math.max(totals.balance, 0) + 60_000) * 3.45)
+  const entry = await call<LedgerEntry>('POST', '/api/transparency/entries', {
+    token: owner,
+    body: { direction: 'expense', category: 'infra', amount: satang, currency: 'THB', occurredOn: '2026-11-20', title: `ค่าเซิร์ฟเวอร์ทั้งปี ${uid()}` },
+  })
+  const after = await ledger(owner)
+  expect(after.totals.balance).toBe(totals.balance - entry.amountSats)
+  expect(after.totals.balance).toBeLessThan(0)
+
+  await page.goto('/transparency')
+  const card = page.getByTestId('totals')
+  await expect(card).toContainText('เจ้าของออกเอง')
+  await expect(card).not.toContainText('คงเหลือ')
+  await expect(card.locator('dd').nth(2)).toHaveText(sats(-after.totals.balance))
+  for (const dd of await card.locator('dd').allTextContents()) expect(dd).not.toContain('-')
+
+  await call('DELETE', `/api/transparency/entries/${entry.id}`, { token: owner })
 })

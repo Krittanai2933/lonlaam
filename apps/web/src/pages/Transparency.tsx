@@ -1,11 +1,11 @@
 import type { CreateLedgerEntryRequest, GetTransparencyResponse, LedgerCategory, LedgerCurrency, LedgerDirection, LedgerEntry } from '@nampu/types'
-import { LEDGER_CATEGORIES, LEDGER_CURRENCIES, LIMITS } from '@nampu/types'
+import { LEDGER_CATEGORIES, LEDGER_CURRENCIES, LIMITS, thbToSats } from '@nampu/types'
 import { Brand, Button, Chip, cx, Field, Icon, Input, Notice, Seg, Spinner, Tag, Textarea } from '@nampu/ui'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { PublicNav } from '../components/PublicChrome'
-import { api, errorText } from '../lib/api'
+import { ApiError, api, errorText } from '../lib/api'
 import { useAuth } from '../lib/auth'
 import { fmtDate, money } from '../lib/format'
 import { useIsDesktop } from '../lib/hooks'
@@ -108,42 +108,35 @@ export default function TransparencyPage() {
 
 function Totals({ data }: { data: GetTransparencyResponse }) {
   const { t, f } = useI18n()
+  const { income, expense, balance } = data.totals
+  const cells: [string, number][] = [
+    [t.trReceived, income],
+    [t.trSpent, expense],
+    [balance < 0 ? t.trCoveredByOwner : t.trBalance, Math.abs(balance)],
+  ]
   return (
-    <section className="grid gap-4 lg:grid-cols-2">
-      {LEDGER_CURRENCIES.map((c) => {
-        const { income, expense } = data.totals[c]
-        const cells: [string, number][] = [
-          [t.trReceived, income],
-          [t.trSpent, expense],
-          [t.trBalance, income - expense],
-        ]
-        return (
-          <div key={c} className="flex flex-col gap-3 rounded-md border border-divider p-4" data-testid={`totals-${c}`}>
-            <div className="text-xs tracking-[0.08em] text-neutral-600 uppercase">{c === 'SAT' ? 'Bitcoin (sats)' : 'Baht (THB)'}</div>
-            <dl className="m-0 grid grid-cols-3 gap-3">
-              {cells.map(([label, amount], i) => (
-                <div key={label} className="flex min-w-0 flex-col gap-0.5">
-                  <dt className="text-[13px] text-neutral-700">{label}</dt>
-                  <dd className={cx('m-0 text-[18px] leading-[1.2] font-semibold break-words lg:text-[22px]', i === 2 && 'text-accent-700')}>{money(amount, c)}</dd>
-                </div>
-              ))}
-            </dl>
-            {c === 'SAT' && data.sprinkleShare.count > 0 && (
-              <p className="m-0 flex items-start gap-2 border-t border-divider pt-3 text-[13px] text-neutral-700">
-                <Tag tone="accent" icon="refresh" className="flex-none">
-                  {t.trAuto}
-                </Tag>
-                <span>{f(t.trAutoShare, { amount: money(data.sprinkleShare.sats, 'SAT'), count: data.sprinkleShare.count })}</span>
-              </p>
-            )}
+    <section className="flex flex-col gap-3 rounded-md border border-divider p-4 lg:p-5" data-testid="totals">
+      <dl className="m-0 grid grid-cols-3 gap-3">
+        {cells.map(([label, sats], i) => (
+          <div key={label} className="flex min-w-0 flex-col gap-0.5">
+            <dt className="text-[13px] text-neutral-700">{label}</dt>
+            <dd className={cx('m-0 text-[18px] leading-[1.2] font-semibold break-words lg:text-[26px]', i === 2 && 'text-accent-700')}>{money(sats, 'SAT')}</dd>
           </div>
-        )
-      })}
+        ))}
+      </dl>
+      {data.sprinkleShare.count > 0 && (
+        <p className="m-0 flex items-start gap-2 border-t border-divider pt-3 text-[13px] text-neutral-700">
+          <Tag tone="accent" icon="refresh" className="flex-none">
+            {t.trAuto}
+          </Tag>
+          <span>{f(t.trAutoShare, { amount: money(data.sprinkleShare.sats, 'SAT'), count: data.sprinkleShare.count })}</span>
+        </p>
+      )}
     </section>
   )
 }
 
-// ─── Spending by category: one tall segmented bar per currency ──────────────
+// ─── Spending by category: one tall segmented bar, in sats ──────────────────
 
 /** Whole-number shares that add up to exactly 100 (largest remainder). */
 function shares(amounts: number[]): number[] {
@@ -159,35 +152,29 @@ function shares(amounts: number[]): number[] {
 
 function Breakdown({ entries }: { entries: LedgerEntry[] }) {
   const { t } = useI18n()
-  const bars = LEDGER_CURRENCIES.map((currency) => {
-    const parts = EXPENSE.map((category, slot) => ({
-      category,
-      slot,
-      amount: entries.filter((e) => e.direction === 'expense' && e.currency === currency && e.category === category).reduce((a, e) => a + e.amount, 0),
-    })).filter((p) => p.amount > 0)
-    return { currency, parts, pct: shares(parts.map((p) => p.amount)) }
-  }).filter((b) => b.parts.length > 0)
+  const parts = EXPENSE.map((category, slot) => ({
+    category,
+    slot,
+    sats: entries.filter((e) => e.direction === 'expense' && e.category === category).reduce((a, e) => a + e.amountSats, 0),
+  })).filter((p) => p.sats > 0)
+  const pct = shares(parts.map((p) => p.sats))
 
   return (
     <section className="flex flex-col gap-4" aria-labelledby="tr-breakdown">
       <h2 id="tr-breakdown" className="m-0 border-b border-divider pb-2 text-[24px] font-medium">
         {t.trBreakdown}
       </h2>
-      {bars.length === 0 && <p className="m-0 text-neutral-600">{t.trNoSpending}</p>}
-      {bars.map(({ currency, parts, pct }) => (
-        <figure key={currency} className="m-0 flex flex-col gap-2.5" data-testid={`breakdown-${currency}`}>
-          <figcaption className="text-xs tracking-[0.08em] text-neutral-600 uppercase">{currency === 'SAT' ? 'sats' : 'THB'}</figcaption>
-          <div
-            role="img"
-            aria-label={parts.map((p, i) => `${t.trCats[p.category]} ${money(p.amount, currency)} (${pct[i]}%)`).join(', ')}
-            className="flex h-7 gap-[2px]"
-          >
+      {parts.length === 0 ? (
+        <p className="m-0 text-neutral-600">{t.trNoSpending}</p>
+      ) : (
+        <figure className="m-0 flex flex-col gap-2.5" data-testid="breakdown">
+          <div role="img" aria-label={parts.map((p, i) => `${t.trCats[p.category]} ${money(p.sats, 'SAT')} (${pct[i]}%)`).join(', ')} className="flex h-7 gap-[2px]">
             {parts.map((p, i) => (
               <div
                 key={p.category}
-                title={`${t.trCats[p.category]} · ${money(p.amount, currency)} · ${pct[i]}%`}
+                title={`${t.trCats[p.category]} · ${money(p.sats, 'SAT')} · ${pct[i]}%`}
                 className={cx('flex min-w-[3px] items-center overflow-hidden rounded-md px-1.5 text-xs font-semibold', p.slot === 3 ? 'text-[#0b0b0b] dark:text-white' : 'text-white')}
-                style={{ flexGrow: p.amount, flexBasis: 0, background: `var(--color-series-${p.slot + 1})` }}
+                style={{ flexGrow: p.sats, flexBasis: 0, background: `var(--color-series-${p.slot + 1})` }}
               >
                 {pct[i]! >= 8 && <span className="tnum">{`${pct[i]}%`}</span>}
               </div>
@@ -198,12 +185,12 @@ function Breakdown({ entries }: { entries: LedgerEntry[] }) {
               <li key={p.category} className="flex items-center gap-1.5">
                 <span aria-hidden className="size-2.5 rounded-sm" style={{ background: `var(--color-series-${p.slot + 1})` }} />
                 <span className="text-neutral-700">{t.trCats[p.category]}</span>
-                <span className="tnum font-medium">{money(p.amount, currency)}</span>
+                <span className="tnum font-medium">{money(p.sats, 'SAT')}</span>
               </li>
             ))}
           </ul>
         </figure>
-      ))}
+      )}
     </section>
   )
 }
@@ -211,7 +198,7 @@ function Breakdown({ entries }: { entries: LedgerEntry[] }) {
 // ─── Entries ──────────────────────────────────────────────────────────────────
 
 function EntryRow({ entry: e, onEdit }: { entry: LedgerEntry; onEdit?: () => void }) {
-  const { t, lang } = useI18n()
+  const { t, f, lang } = useI18n()
   const income = e.direction === 'income'
   return (
     <li className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 border-b border-divider py-3" data-testid="ledger-entry">
@@ -219,6 +206,7 @@ function EntryRow({ entry: e, onEdit }: { entry: LedgerEntry; onEdit?: () => voi
         <div className="font-heading text-[19px] leading-[1.3] font-semibold break-words">{e.title}</div>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-neutral-600">
           <span>{fmtDate(dayMs(e.occurredOn), lang)}</span>
+          {e.currency === 'THB' && <span className="tnum">{f(t.trRateOf, { rate: money(e.btcThbRate, 'THB') })}</span>}
           <Tag tone={income ? 'success' : 'neutral'}>{`${income ? t.trIncome : t.trExpense} · ${t.trCats[e.category]}`}</Tag>
           {e.receiptUrl && (
             <a href={e.receiptUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1">
@@ -229,8 +217,9 @@ function EntryRow({ entry: e, onEdit }: { entry: LedgerEntry; onEdit?: () => voi
         </div>
         {e.note && <p className="m-0 text-sm whitespace-pre-line text-neutral-700">{e.note}</p>}
       </div>
-      <div className="flex flex-col items-end gap-1">
-        <span className={cx('tnum text-[17px] font-semibold whitespace-nowrap', income && 'text-success')}>{`${income ? '+' : '-'}${money(e.amount, e.currency)}`}</span>
+      <div className="flex flex-col items-end gap-0.5">
+        <span className={cx('tnum text-[17px] font-semibold whitespace-nowrap', income && 'text-success')}>{`${income ? '+' : '-'}${money(e.amountSats, 'SAT')}`}</span>
+        {e.currency === 'THB' && <span className="tnum text-[13px] whitespace-nowrap text-neutral-600">{money(e.amount, 'THB')}</span>}
         {onEdit && (
           <Button variant="ghost" icon="edit" className="h-8" onClick={onEdit} aria-label={`${t.edit} ${e.title}`}>
             {t.edit}
@@ -250,21 +239,44 @@ interface Draft {
   title: string
   note: string
   receiptUrl: string | null
+  /** The owner's own BTC/THB rate in baht, or null to use the day's rate. */
+  ownRate: string | null
 }
 
 const toDraft = (e?: LedgerEntry): Draft =>
   e
-    ? { direction: e.direction, category: e.category, currency: e.currency, amount: String(e.currency === 'SAT' ? e.amount : e.amount / 100), occurredOn: e.occurredOn, title: e.title, note: e.note, receiptUrl: e.receiptUrl }
-    : { direction: 'expense', category: 'infra', currency: 'THB', amount: '', occurredOn: today(), title: '', note: '', receiptUrl: null }
+    ? {
+        direction: e.direction,
+        category: e.category,
+        currency: e.currency,
+        amount: String(e.currency === 'SAT' ? e.amount : e.amount / 100),
+        occurredOn: e.occurredOn,
+        title: e.title,
+        note: e.note,
+        receiptUrl: e.receiptUrl,
+        ownRate: null,
+      }
+    : { direction: 'expense', category: 'infra', currency: 'THB', amount: '', occurredOn: today(), title: '', note: '', receiptUrl: null, ownRate: null }
+
+/** Typed baht ("1,234.5") in satang, or null when it is not a positive baht amount. */
+const parseBaht = (text: string) => {
+  const s = text.replace(/[,\s฿]/g, '')
+  return /^\d+(\.\d{1,2})?$/.test(s) ? Math.round(Number(s) * 100) : null
+}
 
 /** The typed amount in minor units, or null when it is not a positive amount for the currency. */
 function parseAmount(text: string, currency: LedgerCurrency): number | null {
   const s = text.replace(/[,\s]/g, '')
-  const ok = currency === 'SAT' ? /^\d+$/.test(s) : /^\d+(\.\d{1,2})?$/.test(s)
-  if (!ok) return null
-  const n = currency === 'SAT' ? Number(s) : Math.round(Number(s) * 100)
-  return n >= LIMITS.ledger.amount.min && n <= LIMITS.ledger.amount.max ? n : null
+  const n = currency === 'SAT' ? (/^\d+$/.test(s) ? Number(s) : null) : parseBaht(s)
+  return n !== null && n >= LIMITS.ledger.amount.min && n <= LIMITS.ledger.amount.max ? n : null
 }
+
+function parseRate(text: string): number | null {
+  const n = parseBaht(text)
+  return n !== null && n >= LIMITS.ledger.btcThbRate.min && n <= LIMITS.ledger.btcThbRate.max ? n : null
+}
+
+const isDate = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d)
 
 function EntryForm({ entry, onDone }: { entry?: LedgerEntry; onDone: () => void }) {
   const { t, f } = useI18n()
@@ -278,13 +290,32 @@ function EntryForm({ entry, onDone }: { entry?: LedgerEntry; onDone: () => void 
   const amount = parseAmount(d.amount, d.currency)
   const title = d.title.trim()
 
+  const thb = d.currency === 'THB'
+  // Same rule as the API: an entry keeps its stored rate until its day changes.
+  const savedRate = entry?.currency === 'THB' && d.occurredOn === entry.occurredOn ? entry.btcThbRate : null
+  const dayRate = useQuery({
+    queryKey: ['btcThbRate', d.occurredOn],
+    queryFn: () => api.btcThbRate(d.occurredOn),
+    enabled: thb && savedRate === null && isDate(d.occurredOn),
+    staleTime: Infinity,
+    retry: false,
+  })
+  const autoRate = savedRate ?? dayRate.data?.btcThbRate ?? null
+  const typingRate = d.ownRate !== null || (savedRate === null && dayRate.isError)
+  const ownRate = typingRate ? parseRate(d.ownRate ?? '') : null
+  const rate = typingRate ? ownRate : autoRate
+  const sats = amount !== null && rate !== null ? thbToSats(amount, rate) : null
+
   const run = async (kind: 'save' | 'delete' | 'upload', fn: () => Promise<void>) => {
     setBusy(kind)
     setError(null)
     try {
       await fn()
     } catch (e) {
-      setError(errorText(e, t))
+      if (e instanceof ApiError && e.code === 'rate_unavailable') {
+        set('ownRate', d.ownRate ?? '')
+        setError(t.trRateFailed)
+      } else setError(errorText(e, t))
     } finally {
       setBusy(null)
     }
@@ -292,9 +323,19 @@ function EntryForm({ entry, onDone }: { entry?: LedgerEntry; onDone: () => void 
 
   const save = () => {
     setTouched(true)
-    if (amount === null || !title || !d.occurredOn) return
+    if (amount === null || !title || !d.occurredOn || (thb && typingRate && ownRate === null)) return
     void run('save', async () => {
-      const body = { direction: d.direction, category: d.category, currency: d.currency, amount, occurredOn: d.occurredOn, title, note: d.note.trim(), receiptUrl: d.receiptUrl } as CreateLedgerEntryRequest
+      const body = {
+        direction: d.direction,
+        category: d.category,
+        currency: d.currency,
+        amount,
+        occurredOn: d.occurredOn,
+        title,
+        note: d.note.trim(),
+        receiptUrl: d.receiptUrl,
+        ...(thb && ownRate !== null && { btcThbRate: ownRate }),
+      } as CreateLedgerEntryRequest
       if (entry) await api.updateLedgerEntry(entry.id, body)
       else await api.createLedgerEntry(body)
       await qc.invalidateQueries({ queryKey: transparencyKey })
@@ -340,7 +381,7 @@ function EntryForm({ entry, onDone }: { entry?: LedgerEntry; onDone: () => void 
         </div>
         <div className="field">
           <label>{t.trCurrency}</label>
-          <Seg<LedgerCurrency> aria-label={t.trCurrency} options={LEDGER_CURRENCIES.map((c) => ({ value: c, label: c === 'SAT' ? 'sats' : 'THB' }))} value={d.currency} onChange={(v) => set('currency', v)} />
+          <Seg<LedgerCurrency> aria-label={t.trCurrency} options={LEDGER_CURRENCIES.map((c) => ({ value: c, label: c === 'SAT' ? 'sats' : t.trBaht }))} value={d.currency} onChange={(v) => set('currency', v)} />
         </div>
       </div>
       <div className="field">
@@ -359,6 +400,43 @@ function EntryForm({ entry, onDone }: { entry?: LedgerEntry; onDone: () => void 
         </Field>
         <Field label={t.trDate}>{(id) => <Input id={id} type="date" required value={d.occurredOn} max={today()} onChange={(e) => set('occurredOn', e.target.value)} />}</Field>
       </div>
+      {thb && (
+        <div className="flex flex-col gap-2 rounded-md border border-divider bg-bg p-3" data-testid="rate">
+          {typingRate ? (
+            <Field label={t.trOwnRate} hint={t.trOwnRateHint} error={touched && ownRate === null ? t.trRateInvalid : undefined}>
+              {(id) => <Input id={id} inputMode="decimal" className="tnum" value={d.ownRate ?? ''} onChange={(e) => set('ownRate', e.target.value)} />}
+            </Field>
+          ) : (
+            <div className="flex flex-col gap-0.5 text-sm">
+              <span className="text-[13px] text-neutral-700">{savedRate !== null ? t.trRateSaved : t.trRateDay}</span>
+              {autoRate !== null ? (
+                <span className="tnum font-medium">{f(t.trRateOf, { rate: money(autoRate, 'THB') })}</span>
+              ) : (
+                <span className="flex items-center gap-2 text-neutral-600">
+                  <Spinner /> {t.trRateLoading}
+                </span>
+              )}
+            </div>
+          )}
+          {savedRate === null && dayRate.isError && <p className="m-0 text-[13px] text-neutral-700">{t.trRateFailed}</p>}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="tnum text-[17px] font-semibold" data-testid="rate-sats">
+              {sats !== null ? `= ${money(sats, 'SAT')}` : ''}
+            </span>
+            {typingRate ? (
+              (savedRate !== null || !dayRate.isError) && (
+                <Button variant="ghost" icon="refresh" className="h-8" onClick={() => set('ownRate', null)}>
+                  {savedRate !== null ? t.trUseSavedRate : t.trUseDayRate}
+                </Button>
+              )
+            ) : (
+              <Button variant="ghost" icon="edit" className="h-8" onClick={() => set('ownRate', autoRate === null ? '' : String(autoRate / 100))}>
+                {t.trUseOwnRate}
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <Field label={t.trEntryTitle} error={touched && !title ? t.trTitleRequired : undefined}>
         {(id) => <Input id={id} required maxLength={LIMITS.title.max} value={d.title} onChange={(e) => set('title', e.target.value)} />}
       </Field>

@@ -17,6 +17,7 @@ import type {
   GetPublicProjectResponse,
   GetSprinkleResponse,
   GetTransparencyResponse,
+  GetBtcThbRateResponse,
   LeaderboardResponse,
   ListMyProjectsResponse,
   ListOwnerSupportersResponse,
@@ -151,6 +152,7 @@ export const api = {
   createLedgerEntry: (body: CreateLedgerEntryRequest) => request<CreateLedgerEntryResponse>('POST', '/api/transparency/entries', { body }),
   updateLedgerEntry: (id: string, body: UpdateLedgerEntryRequest) => request<UpdateLedgerEntryResponse>('PATCH', `/api/transparency/entries/${id}`, { body }),
   deleteLedgerEntry: (id: string) => request<void>('DELETE', `/api/transparency/entries/${id}`),
+  btcThbRate: (date: string) => request<GetBtcThbRateResponse>('GET', `/api/transparency/rates/${date}`),
   uploadReceipt: (file: File) => request<UploadReceiptResponse>('POST', '/api/transparency/receipts', { raw: file, headers: { 'content-type': file.type } }),
 
   // monthly (any logged-in account)
