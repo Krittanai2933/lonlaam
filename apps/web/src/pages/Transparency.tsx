@@ -109,6 +109,7 @@ export default function TransparencyPage() {
 function Totals({ data }: { data: GetTransparencyResponse }) {
   const { t, f } = useI18n()
   const { income, expense, balance } = data.totals
+  const projects = data.projects.filter((p) => p.supporters > 0)
   const cells: [string, number][] = [
     [t.trReceived, income],
     [t.trSpent, expense],
@@ -124,15 +125,33 @@ function Totals({ data }: { data: GetTransparencyResponse }) {
           </div>
         ))}
       </dl>
-      {data.sprinkleShare.count > 0 && (
-        <p className="m-0 flex items-start gap-2 border-t border-divider pt-3 text-[13px] text-neutral-700">
-          <Tag tone="accent" icon="refresh" className="flex-none">
-            {t.trAuto}
-          </Tag>
-          <span>{f(t.trAutoShare, { amount: money(data.sprinkleShare.sats, 'SAT'), count: data.sprinkleShare.count })}</span>
-        </p>
+      {(data.sprinkleShare.count > 0 || projects.length > 0) && (
+        <ul className="m-0 flex list-none flex-col gap-2 border-t border-divider p-0 pt-3 text-[13px] text-neutral-700">
+          {projects.map((p) => (
+            <AutoIncome key={p.slug} testId="auto-project">
+              <Link to={`/p/${p.slug}`} className="font-medium">
+                {f(t.trAutoProject, { title: p.title })}
+              </Link>{' '}
+              {f(t.trAutoProjectDetail, { amount: money(p.sats, 'SAT'), count: p.supporters })}
+            </AutoIncome>
+          ))}
+          {data.sprinkleShare.count > 0 && <AutoIncome>{f(t.trAutoShare, { amount: money(data.sprinkleShare.sats, 'SAT'), count: data.sprinkleShare.count })}</AutoIncome>}
+        </ul>
       )}
     </section>
+  )
+}
+
+/** Income the system counts by itself (never a ledger entry), labeled so it can't be mistaken for one. */
+function AutoIncome({ children, testId }: { children: React.ReactNode; testId?: string }) {
+  const { t } = useI18n()
+  return (
+    <li className="flex items-start gap-2" data-testid={testId}>
+      <Tag tone="accent" icon="refresh" className="flex-none">
+        {t.trAuto}
+      </Tag>
+      <span>{children}</span>
+    </li>
   )
 }
 

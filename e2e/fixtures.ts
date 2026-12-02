@@ -56,8 +56,8 @@ export async function seedCreator(name = 'E2E Creator', lightningAddress = LN_OK
   return { token, handle, displayName: name }
 }
 
-export async function seedProject(token: string, over: Partial<{ title: string; summary: string; body: string; category: string; goalSats: number; days: number; publish: boolean }> = {}) {
-  const slug = `e2e-${uid()}`
+export async function seedProject(token: string, over: Partial<{ slug: string; title: string; summary: string; body: string; category: string; goalSats: number; days: number; publish: boolean }> = {}) {
+  const slug = over.slug ?? `e2e-${uid()}`
   const p = await call<Project>('POST', '/api/projects', {
     token,
     body: {

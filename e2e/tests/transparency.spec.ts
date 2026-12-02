@@ -1,6 +1,6 @@
 import type { GetTransparencyResponse, LedgerEntry } from '@nampu/types'
 import type { Page } from '@playwright/test'
-import { call, expect, ownerLogin, PIXEL, seedCreator, signInAs, test, uid } from '../fixtures'
+import { call, expect, ownerLogin, PIXEL, seedCreator, seedProject, signInAs, test, uid, wallet } from '../fixtures'
 
 const sats = (n: number) => `${n.toLocaleString('en-US')} sats`
 
@@ -108,7 +108,7 @@ test('the owner adds, edits and deletes an entry in place, and the totals follow
 })
 
 test('an empty ledger says so', async ({ page }) => {
-  const empty: GetTransparencyResponse = { entries: [], sprinkleShare: { sats: 0, count: 0 }, totals: { income: 0, expense: 0, balance: 0 } }
+  const empty: GetTransparencyResponse = { entries: [], sprinkleShare: { sats: 0, count: 0 }, projects: [], totals: { income: 0, expense: 0, balance: 0 } }
   await page.route('**/api/transparency', (r) => r.fulfill({ json: empty }))
   await page.goto('/transparency')
   await expect(page.getByText('ยังไม่มีรายการ เมื่อมีรายรับหรือรายจ่ายจะแสดงที่นี่')).toBeVisible()
@@ -137,4 +137,30 @@ test('when spending passes income, the card says the owner covered it instead of
   for (const dd of await card.locator('dd').allTextContents()) expect(dd).not.toContain('-')
 
   await call('DELETE', `/api/transparency/entries/${entry.id}`, { token: owner })
+})
+
+test("support to the platform's own project is automatic income that links to the project", async ({ page }) => {
+  // --env dev sets TRANSPARENCY_PROJECTS to nampu-dev; the first test to need it creates it.
+  const slug = 'nampu-dev'
+  const read = () => call<GetTransparencyResponse>('GET', '/api/transparency')
+  let before = await read()
+  if (!before.projects.some((p) => p.slug === slug)) {
+    await seedProject((await seedCreator()).token, { slug, title: 'น้ำพุ (dev)' })
+    before = await read()
+  }
+  const project = before.projects.find((p) => p.slug === slug)!
+  await wallet.payProject(slug, 21)
+  await wallet.waitForRaised(slug, project.sats + 21)
+  const after = await read()
+  expect(after.projects.find((p) => p.slug === slug)).toEqual({ ...project, sats: project.sats + 21, supporters: project.supporters + 1 })
+  expect(after.totals.income).toBe(before.totals.income + 21)
+
+  await page.goto('/transparency')
+  await expect(page.getByTestId('totals').locator('dd').first()).toHaveText(sats(after.totals.income))
+  const line = page.getByTestId('auto-project')
+  await expect(line).toContainText('อัตโนมัติ')
+  await expect(line).toContainText(`${sats(project.sats + 21)} จากผู้สนับสนุน ${project.supporters + 1} คน`)
+  await noHorizontalScroll(page)
+  await line.getByRole('link', { name: `เงินสนับสนุนโปรเจกต์ ${project.title}` }).click()
+  await expect(page).toHaveURL(new RegExp(`/p/${slug}$`))
 })
