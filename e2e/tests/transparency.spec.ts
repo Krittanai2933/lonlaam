@@ -131,7 +131,7 @@ test('when spending passes income, the card says the owner covered it instead of
 
   await page.goto('/transparency')
   const card = page.getByTestId('totals')
-  await expect(card).toContainText('เจ้าของออกเอง')
+  await expect(card).toContainText('หลามออกเอง')
   await expect(card).not.toContainText('คงเหลือ')
   await expect(card.locator('dd').nth(2)).toHaveText(sats(-after.totals.balance))
   for (const dd of await card.locator('dd').allTextContents()) expect(dd).not.toContain('-')
