@@ -54,6 +54,7 @@ export default defineConfig({
       command:
         'node ../../scripts/ensure-web-dist.mjs && rm -rf .wrangler/e2e && ' +
         'pnpm exec wrangler d1 migrations apply nampu --local --env dev --persist-to .wrangler/e2e && ' +
+        'node scripts/dev-owner.mjs --persist-to .wrangler/e2e && ' +
         'pnpm exec wrangler dev --env dev --port 8787 --persist-to .wrangler/e2e',
       cwd: API_DIR,
       url: 'http://localhost:8787/api/health',

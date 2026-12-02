@@ -6,7 +6,7 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { createHash } from 'node:crypto'
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1.js'
 import { finalizeEvent } from 'nostr-tools/pure'
-import { DEV_OWNER_ID, DEV_OWNER_SK, DEV_OWNER_SQL } from './dev-owner.mjs'
+import { DEV_OWNER_ID, DEV_OWNER_SK } from './dev-owner.mjs'
 
 const API = 'http://localhost:8787'
 const WALLET_PORT = 8790
@@ -70,7 +70,7 @@ const step = (name) => console.log(`✓ ${name}`)
 
 execSync('node ../../scripts/ensure-web-dist.mjs', { stdio: 'inherit' })
 execSync('rm -rf .wrangler/state && npx wrangler d1 migrations apply nampu --local --env dev', { stdio: 'ignore' })
-execSync(`npx wrangler d1 execute nampu --local --env dev --command "${DEV_OWNER_SQL}"`, { stdio: 'ignore' })
+execSync('node scripts/dev-owner.mjs', { stdio: 'ignore' })
 start('node', ['scripts/mock-relay.mjs'], { MOCK_RELAY_PORT: String(RELAY_PORT) })
 start('node', ['scripts/mock-wallet.mjs'], { MOCK_WALLET_PORT: String(WALLET_PORT), MOCK_RELAY_URL: `ws://localhost:${RELAY_PORT}` })
 start('npx', ['wrangler', 'dev', '--env', 'dev', '--port', '8787'])

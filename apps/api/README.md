@@ -153,8 +153,8 @@ creator ids in the `PLATFORM_OWNERS` var (comma-separated); `GET /api/me` return
 - `POST /api/transparency/receipts`. Owner only. A receipt image, same body and limits as a project cover,
   stored under `receipts/` in R2. Send the returned `url` as the entry's `receiptUrl`. Receipts are public.
 
-Locally, `scripts/dev-owner.mjs` seeds the account that `--env dev` lists in `PLATFORM_OWNERS`; the smoke
-test logs in with its fixed Nostr key.
+Locally, `node scripts/dev-owner.mjs [--persist-to <dir>]` seeds the account that `--env dev` lists in `PLATFORM_OWNERS`; smoke and e2e run it, then
+log in with its fixed Nostr key.
 
 ## Free plan budget
 
