@@ -35,13 +35,14 @@ const intWords = (n, len) => Array.from({ length: len }, (_, i) => Math.floor(n 
 const tagged = (tag, words) => [CHARSET.indexOf(tag), words.length >> 5, words.length & 31, ...words]
 
 /** amount in msat must be a multiple of 100 (encoded with the 'n' multiplier). */
-export function encodeBolt11({ amountMsat, paymentHash, timestamp = Math.floor(Date.now() / 1000), expiry = 600, network = 'bc' }) {
+/** With `descriptionHash` (hex) the invoice carries an `h` tag instead of the `d` description, as NIP-57 zap invoices do. */
+export function encodeBolt11({ amountMsat, paymentHash, timestamp = Math.floor(Date.now() / 1000), expiry = 600, network = 'bc', descriptionHash }) {
   if (amountMsat % 100 !== 0) throw new Error('fixture supports msat multiples of 100 only')
   const hrp = `ln${network}${amountMsat / 100}n`
   const data = [
     ...intWords(timestamp, 7),
     ...tagged('p', toWords(Buffer.from(paymentHash, 'hex'))),
-    ...tagged('d', toWords(Buffer.from('nampu test'))),
+    ...(descriptionHash ? tagged('h', toWords(Buffer.from(descriptionHash, 'hex'))) : tagged('d', toWords(Buffer.from('nampu test')))),
     ...tagged('x', minimalWords(expiry)),
     ...toWords(new Uint8Array(65)),
   ]
